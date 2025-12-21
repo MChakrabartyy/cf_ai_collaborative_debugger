@@ -1,0 +1,62 @@
+#:schema node_modules/wrangler/config-schema.json
+name = "cf-ai-collaborative-debugger"
+main = "src/index.ts"
+compatibility_date = "2025-01-15"
+workers_dev = true
+
+# Account ID - Replace with your Cloudflare account ID
+# account_id = "your-account-id-here"
+
+# Durable Objects bindings
+[[durable_objects.bindings]]
+name = "DEBUGGING_SESSION"
+class_name = "DebuggingSession"
+script_name = "cf-ai-collaborative-debugger"
+
+[[durable_objects.bindings]]
+name = "DEBUG_SESSION"
+class_name = "DebugSession"
+script_name = "cf-ai-collaborative-debugger"
+
+# Durable Objects configuration with SQLite storage
+[durable_objects]
+# Enable SQLite storage for Durable Objects
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["DebuggingSession"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["DebugSession"]
+
+# Workers AI binding for Llama 3.3 70B
+[ai]
+binding = "AI"
+
+# Development configuration
+[dev]
+ip = "0.0.0.0"
+port = 8787
+local_protocol = "http"
+
+# Build configuration
+[build]
+command = "npm run build"
+
+[build.upload]
+format = "service-worker"
+
+# Environment variables (optional)
+[vars]
+# MAX_SESSION_DURATION_MS = "3600000"  # 1 hour
+# MAX_CLIENTS_PER_SESSION = "10"
+# AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+
+# Limits and resource configuration
+[limits]
+cpu_ms = 50000  # 50 seconds CPU time
+
+# For production deployment
+# [env.production]
+# name = "cf-ai-collaborative-debugger-prod"
+# vars = { ENVIRONMENT = "production" }
