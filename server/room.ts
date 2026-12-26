@@ -1,0 +1,581 @@
+import { DurableObject } from 'cloudflare:workers';
+import * as decoding from 'lib0/decoding';
+import * as encoding from 'lib0/encoding';
+import { Hono } from 'hono';
+import * as sync from 'y-protocols/sync';
+import * as Y from 'yjs';
+import { z } from 'zod';
+import type { Change, CreatedRoom, LiveEvent, Note, Replay, Role, RoomView, RunSummary } from '../shared/api';
+import { MAX_SOURCE_LENGTH, MAX_STEPS, type Language, type Run } from '../shared/trace';
+import { askAssistant } from './assistant';
+import type { Env } from './env';
+import { countToday } from './limits';
+import { bearer, onError, randomId, readJson, Refusal } from './http';
+
+const SYNC = 0;
+const AWARENESS = 1;
+const MAX_CONNECTIONS = 40;
+const MAX_MESSAGE_BYTES = 256_000;
+const MAX_RUN_BODY = 1_900_000;
+const MAX_NOTES = 500;
+const MAX_REPLAYS = 20;
+const KEEP_RUNS = 20;
+const MAX_DOC_BYTES = 1_500_000;
+const MESSAGES_PER_10_S = 600;
+const ASKS_PER_DAY = 40;
+const DAY = 86_400_000;
+export const KEEP_DAYS = 90;
+
+const name = z.string().trim().min(1, 'Add a name.').max(40);
+const value = z.object({
+  kind: z.enum(['number', 'text', 'boolean', 'nothing', 'list', 'object', 'function', 'other']),
+  text: z.string().max(400),
+});
+const RunBody = z.object({
+  by: name,
+  source: z.string().max(MAX_SOURCE_LENGTH),
+  language: z.enum(['javascript', 'python']),
+  steps: z
+    .array(
+      z.object({
+        line: z.number().int().positive(),
+        event: z.enum(['line', 'loop', 'test', 'return']),
+        fn: z.string().max(200).nullable(),
+        frame: z.number().int().nonnegative(),
+        depth: z.number().int().nonnegative(),
+        values: z.record(z.string(), value),
+        result: value.optional(),
+        printed: z.number().int().nonnegative(),
+      }),
+    )
+    .max(MAX_STEPS),
+  output: z.array(z.string()),
+  ending: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('finished') }),
+    z.object({ kind: z.literal('error'), message: z.string().max(1000), line: z.number().int().nullable() }),
+    z.object({ kind: z.literal('stopped'), reason: z.enum(['time', 'steps', 'size']) }),
+  ]),
+});
+const NoteBody = z.object({
+  by: name,
+  text: z.string().trim().min(1, 'Write something first.').max(2000),
+  runId: z.string().nullable().default(null),
+  step: z.number().int().nonnegative().nullable().default(null),
+  kind: z.enum(['person', 'tool']).default('person'),
+});
+const ChangeBody = z.object({
+  by: name,
+  why: z.string().trim().min(1).max(500),
+  find: z.string().min(1).max(5000),
+  replace: z.string().max(5000),
+});
+
+interface Attachment {
+  role: Role;
+  client: number;
+}
+
+export interface Seed {
+  title: string;
+  language: Language;
+  source: string;
+  practice: string | null;
+}
+
+/**
+ * One room. Holds the shared text, the recorded runs, notes and suggested
+ * changes, and every live connection. It sleeps when nobody is typing.
+ */
+export class RoomObject extends DurableObject<Env> {
+  private readonly sql = this.ctx.storage.sql;
+  private readonly app = this.routes();
+  private doc: Y.Doc | null = null;
+  private docBytes = 0;
+  private readonly traffic = new WeakMap<WebSocket, { since: number; count: number }>();
+  private unsaved: Uint8Array[] = [];
+  private saving: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    // Answers keep-alive pings without waking the room.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+  }
+
+  ping(): string {
+    return 'ok';
+  }
+
+  // ---- Making and removing -------------------------------------------------
+
+  async create(id: string, seed: Seed): Promise<CreatedRoom> {
+    if (this.exists()) throw new Error('This room already exists.');
+    this.sql.exec(`
+      CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE keys (role TEXT PRIMARY KEY, key TEXT NOT NULL);
+      CREATE TABLE doc (id INTEGER PRIMARY KEY, data BLOB NOT NULL);
+      CREATE TABLE runs (id TEXT PRIMARY KEY, number INTEGER NOT NULL, summary TEXT NOT NULL, data TEXT NOT NULL);
+      CREATE TABLE notes (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, data TEXT NOT NULL);
+      CREATE TABLE changes (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, data TEXT NOT NULL);
+      CREATE TABLE replays (id TEXT PRIMARY KEY);
+    `);
+    this.set('id', id);
+    this.set('title', seed.title);
+    this.set('language', seed.language);
+    if (seed.practice) this.set('practice', seed.practice);
+    this.set('createdAt', String(Date.now()));
+    const keys = { owner: randomId(22), edit: randomId(22), watch: randomId(22) };
+    for (const [role, key] of Object.entries(keys)) this.sql.exec('INSERT INTO keys VALUES (?, ?)', role, key);
+    this.document().getText('code').insert(0, seed.source);
+    this.save();
+    await this.keepAlive();
+    return { id, ownerKey: keys.owner, editKey: keys.edit, watchKey: keys.watch };
+  }
+
+  /** Runs once a day at most. Removes rooms that nobody has opened for 90 days. */
+  override async alarm(): Promise<void> {
+    if (!this.exists()) return;
+    const idle = Date.now() - Number(this.get('usedAt') ?? 0);
+    if (idle >= KEEP_DAYS * DAY && this.ctx.getWebSockets().length === 0) await this.remove();
+    else await this.ctx.storage.setAlarm(Date.now() + Math.max(DAY, KEEP_DAYS * DAY - idle));
+  }
+
+  private async keepAlive(): Promise<void> {
+    const last = Number(this.get('usedAt') ?? 0);
+    if (Date.now() - last < DAY) return;
+    this.set('usedAt', String(Date.now()));
+    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + KEEP_DAYS * DAY);
+  }
+
+  private async remove(): Promise<void> {
+    const replays = this.sql.exec<{ id: string }>('SELECT id FROM replays').toArray();
+    if (replays.length > 0) {
+      const drop = this.env.DB.prepare('DELETE FROM replays WHERE id = ?');
+      await this.env.DB.batch(replays.map((r) => drop.bind(r.id)));
+    }
+    this.send({ type: 'gone', reason: 'deleted' });
+    for (const ws of this.ctx.getWebSockets()) ws.close(4004, 'deleted');
+    if (this.saving) clearTimeout(this.saving);
+    this.saving = null;
+    this.unsaved = [];
+    this.doc = null;
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+  }
+
+  // ---- Requests ------------------------------------------------------------
+
+  override fetch(request: Request): Response | Promise<Response> {
+    return this.app.fetch(request);
+  }
+
+  private routes() {
+    const app = new Hono<{ Variables: { role: Role } }>().basePath('/api/rooms/:id');
+    app.onError(onError);
+    app.notFound((c) => c.json({ error: 'There is nothing at this address.' }, 404));
+
+    app.use(async (c, next) => {
+      const live = c.req.header('Upgrade') === 'websocket';
+      const key = live
+        ? (c.req.header('Sec-WebSocket-Protocol')?.split(',')[1]?.trim() ?? null)
+        : bearer(c.req.raw);
+      c.set('role', this.roleFor(key));
+      await this.keepAlive();
+      await next();
+    });
+    const can = (role: Role, need: 'edit' | 'owner') => {
+      if (role === 'owner' || role === need) return;
+      throw new Refusal(403, need === 'edit' ? 'This link can only watch.' : 'Only the person who made the room can do this.');
+    };
+
+    app.get('/', (c) => c.json(this.view(c.get('role'))));
+
+    app.patch('/', async (c) => {
+      can(c.get('role'), 'edit');
+      const body = await readJson(c.req.raw, z.object({
+        title: z.string().trim().min(1, 'Add a title.').max(80).optional(),
+        language: z.enum(['javascript', 'python']).optional(),
+      }));
+      if (body.title) this.set('title', body.title);
+      if (body.language) this.set('language', body.language);
+      this.send({ type: 'room', title: this.get('title')!, language: this.get('language') as Language });
+      return c.json(this.view(c.get('role')));
+    });
+
+    app.delete('/', async (c) => {
+      can(c.get('role'), 'owner');
+      await this.remove();
+      return c.body(null, 204);
+    });
+
+    app.get('/links', (c) => {
+      can(c.get('role'), 'edit');
+      return c.json({ edit: this.keyOf('edit'), watch: this.keyOf('watch') });
+    });
+
+    app.post('/links/:which/reset', (c) => {
+      can(c.get('role'), 'owner');
+      const which = c.req.param('which');
+      if (which !== 'edit' && which !== 'watch') throw new Refusal(404, 'There is no such link.');
+      this.sql.exec('UPDATE keys SET key = ? WHERE role = ?', randomId(22), which);
+      for (const ws of this.ctx.getWebSockets()) {
+        if ((ws.deserializeAttachment() as Attachment).role !== which) continue;
+        ws.send(JSON.stringify({ type: 'gone', reason: 'link-reset' } satisfies LiveEvent));
+        ws.close(4003, 'link reset');
+      }
+      return c.json({ edit: this.keyOf('edit'), watch: this.keyOf('watch') });
+    });
+
+    app.get('/live', (c) => this.join(c.req.raw, c.get('role')));
+
+    app.get('/runs', (c) => c.json(this.runs()));
+
+    app.post('/runs', async (c) => {
+      can(c.get('role'), 'edit');
+      const { by, ...recording } = await readJson(c.req.raw, RunBody, MAX_RUN_BODY);
+      const last = this.sql.exec<{ n: number | null }>('SELECT MAX(number) AS n FROM runs').one().n ?? 0;
+      const run: Run = { id: randomId(10), number: last + 1, ranBy: by, startedAt: Date.now(), ...recording };
+      const summary = summarise(run);
+      this.sql.exec('INSERT INTO runs VALUES (?, ?, ?, ?)', run.id, run.number, JSON.stringify(summary), JSON.stringify(run));
+      this.sql.exec('DELETE FROM runs WHERE number <= ?', run.number - KEEP_RUNS);
+      this.send({ type: 'run', run: summary });
+      return c.json(summary, 201);
+    });
+
+    app.get('/runs/:run', (c) => {
+      c.header('Content-Type', 'application/json');
+      return c.body(this.runText(c.req.param('run')));
+    });
+
+    app.post('/runs/:run/explain', async (c) => {
+      can(c.get('role'), 'edit');
+      const run = this.run(c.req.param('run'));
+      if (run.steps.length === 0) throw new Refusal(400, 'This run has no steps to explain.');
+      const body = await readJson(c.req.raw, z.object({
+        step: z.number().int().min(0).max(run.steps.length - 1),
+        question: z.string().trim().max(500).default(''),
+      }));
+      if (!this.env.AI) throw new Refusal(503, 'The assistant is not switched on here. The built-in checks still work.');
+      this.countAsk();
+      await countToday(this.env, 'asks');
+      const reply = await askAssistant(this.env, run, body.step, body.question);
+      const note = this.addNote({ runId: run.id, step: reply.step, author: 'Assistant', kind: 'assistant', text: reply.text });
+      const fits = reply.fix && this.source().split(reply.fix.find).length === 2;
+      const change = fits ? this.addChange('Assistant', reply.text, reply.fix!.find, reply.fix!.replace) : null;
+      return c.json({ note, change }, 201);
+    });
+
+    app.post('/runs/:run/replay', async (c) => {
+      can(c.get('role'), 'edit');
+      const run = this.run(c.req.param('run'));
+      const { n } = this.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM replays').one();
+      if (n >= MAX_REPLAYS) throw new Refusal(409, `This room has ${MAX_REPLAYS} replays, which is the most it can share. Delete one first.`);
+      await countToday(this.env, 'replays');
+      const replay: Replay = {
+        id: randomId(12),
+        title: this.get('title')!,
+        run,
+        notes: this.notes().filter((n) => n.runId === run.id),
+        createdAt: Date.now(),
+      };
+      await this.env.DB.prepare('INSERT INTO replays (id, created_at, data) VALUES (?, ?, ?)')
+        .bind(replay.id, replay.createdAt, JSON.stringify(replay))
+        .run();
+      this.sql.exec('INSERT INTO replays VALUES (?)', replay.id);
+      return c.json({ id: replay.id }, 201);
+    });
+
+    app.delete('/replays/:replay', async (c) => {
+      can(c.get('role'), 'edit');
+      const id = c.req.param('replay');
+      if (this.sql.exec('SELECT id FROM replays WHERE id = ?', id).toArray().length === 0) {
+        throw new Refusal(404, 'This room has no such replay.');
+      }
+      await this.env.DB.prepare('DELETE FROM replays WHERE id = ?').bind(id).run();
+      this.sql.exec('DELETE FROM replays WHERE id = ?', id);
+      return c.body(null, 204);
+    });
+
+    app.post('/notes', async (c) => {
+      can(c.get('role'), 'edit');
+      const body = await readJson(c.req.raw, NoteBody);
+      if (body.runId !== null) {
+        const run = this.runs().find((r) => r.id === body.runId);
+        if (!run) throw new Refusal(404, 'That run is no longer in the room.');
+        if (body.step !== null && body.step >= run.stepCount) throw new Refusal(400, `That run has ${run.stepCount} steps.`);
+      }
+      const step = body.runId === null ? null : body.step;
+      return c.json(this.addNote({ runId: body.runId, step, author: body.by, kind: body.kind, text: body.text }), 201);
+    });
+
+    app.delete('/notes/:note', (c) => {
+      can(c.get('role'), 'edit');
+      this.sql.exec('DELETE FROM notes WHERE id = ?', c.req.param('note'));
+      this.send({ type: 'note-removed', id: c.req.param('note') });
+      return c.body(null, 204);
+    });
+
+    app.post('/changes', async (c) => {
+      can(c.get('role'), 'edit');
+      const body = await readJson(c.req.raw, ChangeBody);
+      const count = this.source().split(body.find).length - 1;
+      if (count !== 1) {
+        throw new Refusal(409, count === 0 ? 'The text to change is not in the code.' : `The text to change appears ${count} times. Include more of the line.`);
+      }
+      return c.json(this.addChange(body.by, body.why, body.find, body.replace), 201);
+    });
+
+    app.post('/changes/:change', async (c) => {
+      can(c.get('role'), 'edit');
+      const body = await readJson(c.req.raw, z.object({ by: name, decision: z.enum(['accept', 'decline']) }));
+      const row = this.sql.exec<{ data: string }>('SELECT data FROM changes WHERE id = ?', c.req.param('change')).toArray()[0];
+      if (!row) throw new Refusal(404, 'There is no such change.');
+      const change = JSON.parse(row.data) as Change;
+      if (change.status !== 'open') throw new Refusal(409, `This change was already ${change.status}.`);
+      change.decidedBy = body.by;
+      change.status = body.decision === 'decline' ? 'declined' : this.apply(change) ? 'accepted' : 'outdated';
+      this.sql.exec('UPDATE changes SET data = ? WHERE id = ?', JSON.stringify(change), change.id);
+      this.send({ type: 'change', change });
+      return c.json(change);
+    });
+
+    return app;
+  }
+
+  // ---- Live connections ----------------------------------------------------
+
+  private join(request: Request, role: Role): Response {
+    if (request.headers.get('Upgrade') !== 'websocket') throw new Refusal(426, 'This address is for live connections.');
+    if (this.ctx.getWebSockets().length >= MAX_CONNECTIONS) throw new Refusal(503, `This room is full. It holds ${MAX_CONNECTIONS} people.`);
+    const client = Number(new URL(request.url).searchParams.get('client')) || 0;
+    const { 0: theirs, 1: ours } = new WebSocketPair();
+    this.ctx.acceptWebSocket(ours);
+    ours.serializeAttachment({ role, client } satisfies Attachment);
+
+    const hello = encoding.createEncoder();
+    encoding.writeVarUint(hello, SYNC);
+    sync.writeSyncStep1(hello, this.document());
+    ours.send(encoding.toUint8Array(hello));
+    // Cursors are not stored, so ask everyone to say where they are.
+    this.send({ type: 'who' });
+    return new Response(null, { status: 101, webSocket: theirs, headers: { 'Sec-WebSocket-Protocol': 'collabcode' } });
+  }
+
+  override webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void {
+    if (typeof message === 'string') return;
+    if (message.byteLength > MAX_MESSAGE_BYTES) return ws.close(1009, 'too large');
+    if (this.tooMany(ws)) return ws.close(1008, 'too many messages');
+    const { role } = ws.deserializeAttachment() as Attachment;
+    try {
+      const decoder = decoding.createDecoder(new Uint8Array(message));
+      const type = decoding.readVarUint(decoder);
+      if (type === AWARENESS) return this.relay(message, ws);
+      if (type !== SYNC) return;
+
+      const doc = this.document();
+      const step = decoding.readVarUint(decoder);
+      if (step === sync.messageYjsSyncStep1) {
+        const reply = encoding.createEncoder();
+        encoding.writeVarUint(reply, SYNC);
+        sync.readSyncStep1(decoder, reply, doc);
+        ws.send(encoding.toUint8Array(reply));
+      } else if (role !== 'watch') {
+        if (this.docBytes > MAX_DOC_BYTES) return ws.close(1009, 'room is full');
+        Y.applyUpdate(doc, decoding.readVarUint8Array(decoder), ws);
+      }
+    } catch (error) {
+      console.error(error);
+      ws.close(1007, 'unreadable message');
+    }
+  }
+
+  /** Fast typing is far below this. It stops a script from using up the day's allowance. */
+  private tooMany(ws: WebSocket): boolean {
+    const now = Date.now();
+    const seen = this.traffic.get(ws);
+    if (!seen || now - seen.since > 10_000) this.traffic.set(ws, { since: now, count: 1 });
+    else seen.count++;
+    return (seen?.count ?? 0) > MESSAGES_PER_10_S;
+  }
+
+  override webSocketClose(ws: WebSocket): void {
+    // Finishes the goodbye. Without this the browser waits for it for a long time.
+    ws.close(1000);
+    this.left(ws);
+  }
+
+  override webSocketError(ws: WebSocket): void {
+    this.left(ws);
+  }
+
+  private left(ws: WebSocket): void {
+    const { client } = ws.deserializeAttachment() as Attachment;
+    this.send({ type: 'left', client }, ws);
+    if (this.unsaved.length > 0) this.save();
+  }
+
+  private send(event: LiveEvent, except?: WebSocket): void {
+    this.relay(JSON.stringify(event), except);
+  }
+
+  private relay(message: string | ArrayBuffer | Uint8Array, except?: unknown): void {
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === except) continue;
+      try {
+        ws.send(message);
+      } catch {
+        // Already closing. Its close event tidies up.
+      }
+    }
+  }
+
+  // ---- The shared text -----------------------------------------------------
+
+  private document(): Y.Doc {
+    if (this.doc) return this.doc;
+    const doc = new Y.Doc();
+    for (const row of this.sql.exec<{ data: ArrayBuffer }>('SELECT data FROM doc ORDER BY id')) {
+      Y.applyUpdate(doc, new Uint8Array(row.data));
+      this.docBytes += row.data.byteLength;
+    }
+    doc.on('update', (update: Uint8Array, origin: unknown) => {
+      const out = encoding.createEncoder();
+      encoding.writeVarUint(out, SYNC);
+      sync.writeUpdate(out, update);
+      this.relay(encoding.toUint8Array(out), origin);
+      this.unsaved.push(update);
+      // One write for a second of typing, to stay inside the free allowance.
+      this.saving ??= setTimeout(() => this.save(), 1000);
+    });
+    this.doc = doc;
+    return doc;
+  }
+
+  private save(): void {
+    if (this.saving) clearTimeout(this.saving);
+    this.saving = null;
+    if (this.unsaved.length === 0 || !this.exists()) return;
+    const update = Y.mergeUpdates(this.unsaved);
+    this.unsaved = [];
+    this.docBytes += update.byteLength;
+    const { n } = this.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM doc').one();
+    if (n >= 50) {
+      this.sql.exec('DELETE FROM doc');
+      const whole = Y.encodeStateAsUpdate(this.document());
+      this.docBytes = whole.byteLength;
+      this.sql.exec('INSERT INTO doc (data) VALUES (?)', whole);
+    } else {
+      this.sql.exec('INSERT INTO doc (data) VALUES (?)', update);
+    }
+    this.send({ type: 'saved' });
+  }
+
+  private source(): string {
+    return this.document().getText('code').toString();
+  }
+
+  private apply(change: Change): boolean {
+    const source = this.source();
+    const at = source.indexOf(change.find);
+    if (at < 0 || source.indexOf(change.find, at + 1) >= 0) return false;
+    const text = this.document().getText('code');
+    this.document().transact(() => {
+      text.delete(at, change.find.length);
+      text.insert(at, change.replace);
+    });
+    this.save();
+    return true;
+  }
+
+  // ---- Stored things -------------------------------------------------------
+
+  private exists(): boolean {
+    return this.sql.exec("SELECT 1 FROM sqlite_master WHERE name = 'meta'").toArray().length > 0;
+  }
+
+  private get(key: string): string | null {
+    return this.sql.exec<{ value: string }>('SELECT value FROM meta WHERE key = ?', key).toArray()[0]?.value ?? null;
+  }
+
+  private set(key: string, value: string): void {
+    this.sql.exec('INSERT INTO meta VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', key, value);
+  }
+
+  private keyOf(role: Role): string {
+    return this.sql.exec<{ key: string }>('SELECT key FROM keys WHERE role = ?', role).one().key;
+  }
+
+  /** The same answer for a missing room and a wrong key, so ids cannot be probed. */
+  private roleFor(key: string | null): Role {
+    if (key && this.exists()) {
+      const row = this.sql.exec<{ role: Role }>('SELECT role FROM keys WHERE key = ?', key).toArray()[0];
+      if (row) return row.role;
+    }
+    throw new Refusal(404, 'This link does not open a room. It may have been reset, or the room was deleted.');
+  }
+
+  private runs(): RunSummary[] {
+    return this.sql.exec<{ summary: string }>('SELECT summary FROM runs ORDER BY number').toArray().map((r) => JSON.parse(r.summary));
+  }
+
+  private runText(id: string): string {
+    const query = id === 'latest'
+      ? this.sql.exec<{ data: string }>('SELECT data FROM runs ORDER BY number DESC LIMIT 1')
+      : this.sql.exec<{ data: string }>('SELECT data FROM runs WHERE id = ?', id);
+    const row = query.toArray()[0];
+    if (!row) throw new Refusal(404, id === 'latest' ? 'Nothing has been run in this room yet.' : 'That run is no longer in the room.');
+    return row.data;
+  }
+
+  private run(id: string): Run {
+    return JSON.parse(this.runText(id));
+  }
+
+  private notes(): Note[] {
+    return this.sql.exec<{ data: string }>('SELECT data FROM notes ORDER BY created_at, id').toArray().map((r) => JSON.parse(r.data));
+  }
+
+  private addNote(input: Omit<Note, 'id' | 'createdAt'>): Note {
+    const { n } = this.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM notes').one();
+    if (n >= MAX_NOTES) throw new Refusal(409, `This room has ${MAX_NOTES} notes, which is the most it can hold. Delete some first.`);
+    const note: Note = { id: randomId(10), createdAt: Date.now(), ...input };
+    this.sql.exec('INSERT INTO notes VALUES (?, ?, ?)', note.id, note.createdAt, JSON.stringify(note));
+    this.send({ type: 'note', note });
+    return note;
+  }
+
+  private addChange(author: string, why: string, find: string, replace: string): Change {
+    const change: Change = { id: randomId(10), author, why, find, replace, status: 'open', decidedBy: null, createdAt: Date.now() };
+    this.sql.exec('INSERT INTO changes VALUES (?, ?, ?)', change.id, change.createdAt, JSON.stringify(change));
+    this.sql.exec('DELETE FROM changes WHERE id NOT IN (SELECT id FROM changes ORDER BY created_at DESC LIMIT 100)');
+    this.send({ type: 'change', change });
+    return change;
+  }
+
+  private countAsk(): void {
+    const today = new Date().toISOString().slice(0, 10);
+    const [day, count] = (this.get('asks') ?? '').split(' ');
+    const used = day === today ? Number(count) : 0;
+    if (used >= ASKS_PER_DAY) throw new Refusal(429, `This room has asked the assistant ${ASKS_PER_DAY} times today. Try again tomorrow.`);
+    this.set('asks', `${today} ${used + 1}`);
+  }
+
+  private view(role: Role): RoomView {
+    return {
+      id: this.get('id')!,
+      title: this.get('title')!,
+      language: this.get('language') as Language,
+      practice: this.get('practice'),
+      source: this.source(),
+      role,
+      createdAt: Number(this.get('createdAt')),
+      runs: this.runs(),
+      notes: this.notes(),
+      changes: this.sql.exec<{ data: string }>('SELECT data FROM changes ORDER BY created_at, id').toArray().map((r) => JSON.parse(r.data)),
+    };
+  }
+}
+
+function summarise(run: Run): RunSummary {
+  const { id, number, ranBy, startedAt, ending } = run;
+  return { id, number, ranBy, startedAt, ending, stepCount: run.steps.length, lastOutput: run.output.at(-1)?.slice(0, 200) ?? null };
+}

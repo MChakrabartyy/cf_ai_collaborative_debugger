@@ -14,8 +14,8 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p server/tsconfig.json",
     "test": "vitest run",
     "db:local": "wrangler d1 migrations apply collabcode --local",
-    "db:remote": "wrangler d1 migrations apply collabcode --remote",
-    "deploy": "npm run build && wrangler deploy"
+    "db:remote": "wrangler d1 migrations apply collabcode --remote --env production",
+    "deploy": "npm run build && wrangler deploy --env production"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",

@@ -1,0 +1,260 @@
+import { createServer, type Server } from 'node:http';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { recordJavaScript } from '../recorder/javascript';
+import type { Change, CreatedRoom, LiveEvent, Note, Replay, RoomView, RunSummary } from '../shared/api';
+import { practiceBySlug } from '../shared/practice';
+import { LiveRoom } from '../web/live';
+import { startServer } from './server';
+
+let server: Awaited<ReturnType<typeof startServer>>;
+let github: Server;
+beforeAll(async () => {
+  // Stands in for GitHub's two sign-in addresses.
+  github = createServer((req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url === '/login/oauth/access_token') res.end(JSON.stringify({ access_token: 'from-github' }));
+    else if (req.url === '/user' && req.headers.authorization === 'Bearer from-github') {
+      res.end(JSON.stringify({ id: 7, login: 'ana', name: 'Ana', avatar_url: null }));
+    } else res.writeHead(404).end('{}');
+  }).listen(8898);
+  server = await startServer(8797, {
+    GITHUB_CLIENT_ID: 'test-id',
+    GITHUB_CLIENT_SECRET: 'test-only',
+    GITHUB_URL: 'http://localhost:8898',
+    GITHUB_API_URL: 'http://localhost:8898',
+  });
+}, 90_000);
+afterAll(() => {
+  server?.stop();
+  github?.close();
+});
+
+async function api<T>(path: string, { key, method, body }: { key?: string; method?: string; body?: unknown } = {}) {
+  const response = await fetch(server.url + path, {
+    method: method ?? (body ? 'POST' : 'GET'),
+    headers: { ...(key ? { Authorization: `Bearer ${key}` } : {}), 'Content-Type': 'application/json' },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  const text = await response.text();
+  return { status: response.status, data: (text ? JSON.parse(text) : null) as T & { error?: string } };
+}
+const make = async (body: object = {}) => (await api<CreatedRoom>('/api/rooms', { body })).data;
+const live = (room: CreatedRoom, key = room.editKey, events: LiveEvent[] = []) =>
+  new LiveRoom(`${server.url.replace('http', 'ws')}/api/rooms/${room.id}/live`, key, (e) => events.push(e));
+async function until(what: () => unknown, ms = 5000) {
+  const end = Date.now() + ms;
+  while (!what()) {
+    if (Date.now() > end) throw new Error(`Waited too long for ${what}`);
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+const cart = practiceBySlug('cart-total')!;
+const runIn = async (room: CreatedRoom, source = cart.source) =>
+  (await api<RunSummary>(`/api/rooms/${room.id}/runs`, { key: room.editKey, body: { by: 'Noor', ...(await recordJavaScript(source)) } })).data;
+
+describe('rooms', () => {
+  it('opens with the key and says nothing without it', async () => {
+    const room = await make({ practice: 'cart-total' });
+    const { data } = await api<RoomView>(`/api/rooms/${room.id}`, { key: room.watchKey });
+    expect(data).toMatchObject({ title: cart.title, language: 'javascript', source: cart.source, role: 'watch', runs: [] });
+    const wrongKey = await api(`/api/rooms/${room.id}`, { key: 'wrong' });
+    const noRoom = await api('/api/rooms/abcdefghij', { key: room.watchKey });
+    expect(wrongKey.status).toBe(404);
+    expect(wrongKey).toEqual(noRoom);
+    expect((await api(`/api/rooms/${room.id}`)).status).toBe(404);
+  });
+
+  it('merges typing from two people, including while one is offline', async () => {
+    const room = await make({ source: 'middle' });
+    const [a, b] = [live(room), live(room)];
+    await until(() => a.synced && b.synced);
+    a.disconnect();
+    await until(() => a.status === 'offline', 2000);
+    a.text.insert(0, 'offline ');
+    b.text.insert(6, ' online');
+    a.connect();
+    await until(() => a.text.toString() === 'offline middle online' && b.text.toString() === a.text.toString());
+    await until(() => a.saved, 3000);
+    a.close();
+    b.close();
+    const { data } = await api<RoomView>(`/api/rooms/${room.id}`, { key: room.watchKey });
+    expect(data.source).toBe('offline middle online');
+  });
+
+  it('shows who is here and removes them when they leave', async () => {
+    const room = await make();
+    const [a, b] = [live(room), live(room, room.watchKey)];
+    a.who.setLocalState({ name: 'Ana' });
+    b.who.setLocalState({ name: 'Ben' });
+    await until(() => a.who.getStates().size === 2 && b.who.getStates().size === 2);
+    b.close();
+    await until(() => a.who.getStates().size === 1);
+    a.close();
+  });
+
+  it('ignores typing on a watch-only link', async () => {
+    const room = await make({ source: 'safe' });
+    const [watcher, editor] = [live(room, room.watchKey), live(room)];
+    await until(() => watcher.synced && editor.synced);
+    watcher.text.insert(0, 'not ');
+    editor.text.insert(4, '!');
+    await until(() => watcher.text.toString() === 'not safe!');
+    expect(editor.text.toString()).toBe('safe!');
+    watcher.close();
+    editor.close();
+    for (const [path, method, body] of [
+      ['', 'PATCH', { title: 'x' }],
+      ['', 'DELETE', undefined],
+      ['/links', 'GET', undefined],
+      ['/runs', 'POST', {}],
+      ['/notes', 'POST', {}],
+      ['/changes', 'POST', {}],
+    ] as const) {
+      expect((await api(`/api/rooms/${room.id}${path}`, { key: room.watchKey, method, body })).status).toBe(403);
+    }
+  });
+
+  it('resets a link and cuts off whoever used the old one', async () => {
+    const room = await make();
+    const events: LiveEvent[] = [];
+    const editor = live(room, room.editKey, events);
+    await until(() => editor.synced);
+    expect((await api(`/api/rooms/${room.id}/links/edit/reset`, { key: room.editKey, method: 'POST' })).status).toBe(403);
+    const { data } = await api<{ edit: string }>(`/api/rooms/${room.id}/links/edit/reset`, { key: room.ownerKey, method: 'POST' });
+    await until(() => editor.status === 'offline');
+    expect(events).toContainEqual({ type: 'gone', reason: 'link-reset' });
+    expect((await api(`/api/rooms/${room.id}`, { key: room.editKey })).status).toBe(404);
+    expect((await api(`/api/rooms/${room.id}`, { key: data.edit })).status).toBe(200);
+    editor.close();
+  });
+});
+
+describe('runs, notes, changes and replays', () => {
+  it('goes from a bug to an accepted fix', async () => {
+    const room = await make({ practice: 'cart-total' });
+    const events: LiveEvent[] = [];
+    const other = live(room, room.watchKey, events);
+    await until(() => other.synced);
+
+    const run = await runIn(room);
+    expect(run).toMatchObject({ number: 1, ranBy: 'Noor', lastOutput: '122835' });
+    const note = await api<Note>(`/api/rooms/${room.id}/notes`, { key: room.editKey, body: { by: 'Theo', text: 'Quotes!', runId: run.id, step: 3 } });
+    expect(note.status).toBe(201);
+    const tooFar = await api(`/api/rooms/${room.id}/notes`, { key: room.editKey, body: { by: 'Theo', text: 'x', runId: run.id, step: 9999 } });
+    expect(tooFar.status).toBe(400);
+
+    const suggest = (find: string) => api<Change>(`/api/rooms/${room.id}/changes`, { key: room.editKey, body: { by: 'Theo', why: 'Make it a number', find, replace: 'Number(item.price)' } });
+    expect((await suggest('not there')).status).toBe(409);
+    expect((await suggest('item')).status).toBe(409);
+    const first = (await suggest('item.price')).data;
+    const second = (await suggest('item.price')).data;
+    expect(other.text.toString()).toBe(cart.source);
+    const decide = (id: string) => api<Change>(`/api/rooms/${room.id}/changes/${id}`, { key: room.editKey, body: { by: 'Noor', decision: 'accept' } });
+    expect((await decide(first.id)).data).toMatchObject({ status: 'accepted', decidedBy: 'Noor' });
+    await until(() => other.text.toString() === cart.fixed);
+    expect((await decide(first.id)).status).toBe(409);
+    expect((await decide(second.id)).data.status).toBe('accepted'); // item.price is still there once
+    expect(events.map((e) => e.type)).toEqual(expect.arrayContaining(['run', 'note', 'change', 'saved']));
+
+    const shared = await api<{ id: string }>(`/api/rooms/${room.id}/runs/${run.id}/replay`, { key: room.editKey, method: 'POST' });
+    const replay = (await api<Replay>(`/api/replays/${shared.data.id}`)).data;
+    expect(replay.run.steps.length).toBe(run.stepCount);
+    expect(replay.notes.map((n) => n.text)).toEqual(['Quotes!']);
+    expect(JSON.stringify(replay)).not.toContain(room.editKey);
+
+    expect((await api(`/api/rooms/${room.id}`, { key: room.ownerKey, method: 'DELETE' })).status).toBe(204);
+    await until(() => other.status === 'offline');
+    expect((await api(`/api/replays/${shared.data.id}`)).status).toBe(404);
+    expect((await api(`/api/rooms/${room.id}`, { key: room.ownerKey })).status).toBe(404);
+    other.close();
+  });
+
+  it('refuses broken or oversized requests with a useful message', async () => {
+    const room = await make();
+    const send = (body: unknown) => api(`/api/rooms/${room.id}/runs`, { key: room.editKey, body });
+    expect((await send({ by: 'A' })).status).toBe(400);
+    expect((await send({ by: 'A', output: ['x'.repeat(2_000_000)] })).status).toBe(413);
+    const note = await api(`/api/rooms/${room.id}/notes`, { key: room.editKey, body: { by: 'A', text: ' ' } });
+    expect(note.data.error).toContain('Write something first.');
+    const ask = await api(`/api/rooms/${room.id}/runs/latest/explain`, { key: room.editKey, body: { step: 0 } });
+    expect(ask.data.error).toBe('Nothing has been run in this room yet.');
+  });
+});
+
+describe('accounts', () => {
+  it('signs in, keeps rooms, exports and deletes', async () => {
+    const go = (path: string, cookie = '', init: RequestInit = {}) =>
+      fetch(server.url + path, { redirect: 'manual', ...init, headers: { ...init.headers, Cookie: cookie } });
+    const start = await go('/api/auth/github');
+    const state = new URL(start.headers.get('Location')!).searchParams.get('state')!;
+    const stateCookie = start.headers.getSetCookie()[0]!.split(';')[0]!;
+    expect((await go(`/api/auth/github/callback?code=x&state=other`, stateCookie)).headers.get('Location')).toBe('/account?signin=failed');
+    const back = await go(`/api/auth/github/callback?code=x&state=${state}`, stateCookie);
+    const set = back.headers.getSetCookie().find((c) => c.startsWith('cc_session='))!;
+    expect(set).toMatch(/HttpOnly.*SameSite=Lax/i);
+    const session = set.split(';')[0]!;
+
+    expect(await (await go('/api/me', session)).json()).toMatchObject({ user: { login: 'ana' }, signIn: true });
+    const room = { key: 'k'.repeat(22), role: 'edit', title: 'Mine', language: 'python' };
+    const put = (origin?: string) => go('/api/me/rooms/abc', session, { method: 'PUT', body: JSON.stringify(room), headers: origin ? { Origin: origin } : {} });
+    expect((await put('https://elsewhere.example')).status).toBe(403);
+    expect((await put()).status).toBe(204);
+    expect(await (await go('/api/me/export', session)).json()).toMatchObject({ rooms: [{ id: 'abc', title: 'Mine' }] });
+    expect((await go('/api/me/rooms')).status).toBe(401);
+    expect((await go('/api/me', session, { method: 'DELETE' })).status).toBe(204);
+    expect(await (await go('/api/me', session)).json()).toMatchObject({ user: null });
+  });
+});
+
+describe('MCP', () => {
+  it('lets a real client use every tool, within what the link allows', async () => {
+    const client = new Client({ name: 'test', version: '1.0.0' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${server.url}/mcp`)));
+    const { tools } = await client.listTools();
+    expect(tools.map((t) => t.name).sort()).toEqual([
+      'add_note', 'find_change', 'get_practice_bug', 'list_practice_bugs', 'open_room', 'propose_change', 'read_room', 'read_steps',
+    ]);
+    const use = async (name: string, args: Record<string, unknown> = {}) => {
+      const result = await client.callTool({ name, arguments: args });
+      return { text: (result.content as { text: string }[])[0]!.text, failed: !!result.isError };
+    };
+
+    expect((await use('list_practice_bugs')).text).toContain('cart-total');
+    expect((await use('get_practice_bug', { slug: 'cart-total' })).text).not.toContain('Answer');
+    expect((await use('get_practice_bug', { slug: 'cart-total', with_answer: true })).text).toContain('Answer: line 4');
+
+    const opened = (await use('open_room', { practice: 'cart-total' })).text;
+    const [edit, watch] = [...opened.matchAll(/http\S+/g)].map((m) => m[0]) as [string, string];
+    const [, id, editKey] = edit.match(/\/r\/(\w+)#k=(\w+)/)!;
+    expect((await use('read_steps', { link: edit })).text).toBe('Nothing has been run in this room yet.');
+    await runIn({ id, editKey } as CreatedRoom);
+
+    const steps = (await use('read_steps', { link: watch, from: 1, count: 5 })).text;
+    expect(steps).toContain('sum was the number 12 and became the text "1228"');
+    expect(steps).toContain('Read on from 6.');
+    expect((await use('find_change', { link: watch, name: 'sum' })).text).toContain('12 (number) became "1228" (text)');
+    expect((await use('add_note', { link: watch, step: 1, text: 'hi' }))).toEqual({ text: 'This link can only watch.', failed: true });
+    expect((await use('add_note', { link: edit, step: 6, text: 'The price is text here.', author: 'Claude' })).text).toContain('Pinned to step 6');
+    expect((await use('propose_change', { link: edit, find: 'item.price', replace: 'Number(item.price)', why: 'Make it a number' })).text).toContain('has not changed');
+    const room = (await use('read_room', { link: watch })).text;
+    expect(room).toContain('sum = sum + item.price;');
+    expect(room).toContain('Claude on step 6');
+    expect(room).toContain('Assistant (open): Make it a number');
+    expect((await use('read_room', { link: 'https://example.com' })).failed).toBe(true);
+    await client.close();
+  });
+});
+
+describe('protection', () => {
+  it('slows down one visitor who makes many rooms', async () => {
+    const answers = await Promise.all(Array.from({ length: 30 }, () => api('/api/rooms', { body: {} })));
+    const refused = answers.filter((a) => a.status === 429);
+    expect(refused.length).toBeGreaterThan(5);
+    expect(refused[0]!.data.error).toContain('Wait a moment');
+  });
+  it('slows down a flood of wrong keys before it reaches a room', async () => {
+    const answers = await Promise.all(Array.from({ length: 300 }, () => api('/api/rooms/abcdefghij', { key: 'guess' })));
+    expect(answers.some((a) => a.status === 429)).toBe(true);
+  });
+});

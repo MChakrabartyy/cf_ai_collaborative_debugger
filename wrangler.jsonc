@@ -1,0 +1,45 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "collabcode",
+  "main": "server/index.ts",
+  "compatibility_date": "2026-12-17",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/mcp"]
+  },
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "RoomObject" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RoomObject"] }],
+  // The id is filled in when the database is made, right before the first deploy.
+  "d1_databases": [
+    { "binding": "DB", "database_name": "collabcode", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+  ],
+  "ratelimits": [
+    { "name": "REQUEST_LIMIT", "namespace_id": "4100", "simple": { "limit": 240, "period": 60 } },
+    { "name": "CREATE_LIMIT", "namespace_id": "4101", "simple": { "limit": 20, "period": 60 } },
+    { "name": "ASK_LIMIT", "namespace_id": "4102", "simple": { "limit": 6, "period": 60 } }
+  ],
+  // Clears old daily counters.
+  "triggers": { "crons": ["10 0 * * *"] },
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "env": {
+    // Everything above plus the assistant, which needs a Cloudflare login.
+    "production": {
+      "name": "collabcode",
+      "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "RoomObject" }] },
+      "d1_databases": [
+        { "binding": "DB", "database_name": "collabcode", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+      ],
+      "ratelimits": [
+        { "name": "REQUEST_LIMIT", "namespace_id": "4100", "simple": { "limit": 240, "period": 60 } },
+    { "name": "CREATE_LIMIT", "namespace_id": "4101", "simple": { "limit": 20, "period": 60 } },
+        { "name": "ASK_LIMIT", "namespace_id": "4102", "simple": { "limit": 6, "period": 60 } }
+      ],
+      "ai": { "binding": "AI" }
+    }
+  }
+}
