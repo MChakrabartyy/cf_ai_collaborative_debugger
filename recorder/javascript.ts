@@ -1,0 +1,279 @@
+import {
+  MAX_RUN_BYTES,
+  MAX_RUN_MS,
+  MAX_STEPS,
+  type Ending,
+  type RecordedValue,
+  type Recording,
+  type Step,
+  type StepEvent,
+} from '../shared/trace';
+import { clip, printed, record } from './inspect';
+import { instrument, UnsupportedCode } from './instrument';
+
+type Readers = Record<string, () => unknown>;
+type StopReason = Extract<Ending, { kind: 'stopped' }>['reason'];
+
+const MAX_PRINTED_LENGTH = 2_000;
+const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+
+// Taken now, so code that replaces these cannot confuse the recorder.
+const now = Date.now.bind(Date);
+const later = globalThis.setTimeout.bind(globalThis);
+const cancel = globalThis.clearTimeout.bind(globalThis);
+
+class Stopped extends Error {}
+
+class Recorder {
+  steps: Step[] = [];
+  output: string[] = [];
+  stopped: StopReason | null = null;
+  current: Frame;
+  frames = 0;
+  thrown: { error: unknown; line: number } | null = null;
+  private size = 0;
+  private readonly deadline: number;
+
+  constructor(limitMs: number) {
+    this.deadline = now() + limitMs;
+    this.current = new Frame(this, null, 0, null);
+  }
+
+  stop(reason: StopReason): never {
+    this.stopped ??= reason;
+    throw new Stopped('The run was stopped.');
+  }
+
+  check(): void {
+    if (this.stopped) this.stop(this.stopped);
+    if (now() > this.deadline) this.stop('time');
+  }
+
+  grow(by: number): void {
+    this.size += by;
+    if (this.size > MAX_RUN_BYTES * 0.8) this.stop('size');
+  }
+
+  print(args: unknown[]): void {
+    this.check();
+    const text = clip(args.map(printed).join(' '), MAX_PRINTED_LENGTH);
+    this.grow(text.length + 4);
+    this.output.push(text);
+  }
+}
+
+class Frame {
+  /** The line that is running now. */
+  l = 0;
+  readonly id: number;
+
+  constructor(
+    private readonly run: Recorder,
+    readonly fn: string | null,
+    readonly depth: number,
+    private readonly caller: Frame | null,
+  ) {
+    this.id = run.frames++;
+  }
+
+  enter(fn: string, line: number): Frame {
+    this.run.check();
+    const frame = new Frame(this.run, fn, this.run.current.depth + 1, this.run.current);
+    frame.l = line;
+    this.run.current = frame;
+    return frame;
+  }
+
+  exit(): void {
+    if (this.caller) this.run.current = this.caller;
+  }
+
+  /** Remembers where an error first came from, on its way out. */
+  fail(error: unknown): unknown {
+    if (this.run.thrown?.error !== error) this.run.thrown = { error, line: this.l };
+    return error;
+  }
+
+  s(line: number, readers: Readers, event: StepEvent, result?: RecordedValue): void {
+    const { run } = this;
+    run.check();
+    if (run.steps.length >= MAX_STEPS) run.stop('steps');
+    run.current = this;
+    const values: Step['values'] = {};
+    let size = 90;
+    for (const name of Object.keys(readers)) {
+      let value: unknown;
+      try {
+        value = readers[name]!();
+      } catch {
+        continue; // Declared further down, so it has no value yet.
+      }
+      if (typeof value === 'function') continue;
+      const shown = record(value);
+      values[name] = shown;
+      size += name.length + shown.text.length + 32;
+    }
+    run.grow(size);
+    run.steps.push({
+      line,
+      event,
+      fn: this.fn,
+      frame: this.id,
+      depth: this.depth,
+      values,
+      ...(result ? { result } : {}),
+      printed: run.output.length,
+    });
+  }
+
+  v<T>(line: number, value: T, readers: Readers, event: StepEvent): T {
+    this.s(line, readers, event, record(value));
+    return value;
+  }
+}
+
+/** Timers that the recorder can wait for and switch off. */
+class Timers {
+  private readonly live = new Map<number, ReturnType<typeof setTimeout>>();
+  private next = 1;
+  private idle: (() => void) | null = null;
+
+  constructor(private readonly onError: (error: unknown) => void) {}
+
+  set = (fn: unknown, ms: unknown, repeat: boolean, args: unknown[]): number => {
+    if (typeof fn !== 'function') throw new TypeError('A timer needs a function to call.');
+    const id = this.next++;
+    const start = () => this.live.set(id, later(tick, Number(ms) || 0));
+    const tick = () => {
+      try {
+        fn(...args);
+      } catch (error) {
+        this.onError(error);
+        return;
+      }
+      if (repeat && this.live.has(id)) start();
+      else this.clear(id);
+    };
+    start();
+    return id;
+  };
+
+  clear = (id: unknown): void => {
+    cancel(this.live.get(id as number));
+    this.live.delete(id as number);
+    if (this.live.size === 0) this.idle?.();
+  };
+
+  /** Resolves once no timer is waiting, including timers set by other timers. */
+  async settle(): Promise<void> {
+    do {
+      await new Promise<void>((done) => later(done, 0));
+      if (this.live.size > 0) await new Promise<void>((done) => (this.idle = done));
+    } while (this.live.size > 0);
+  }
+
+  clearAll(): void {
+    for (const timer of this.live.values()) cancel(timer);
+    this.live.clear();
+  }
+}
+
+export async function recordJavaScript(source: string, limitMs = MAX_RUN_MS): Promise<Recording> {
+  const done = (ending: Ending, run?: Recorder): Recording => ({
+    language: 'javascript',
+    source,
+    steps: run?.steps ?? [],
+    output: run?.output ?? [],
+    ending,
+  });
+
+  let program: (...args: unknown[]) => Promise<void>;
+  try {
+    const code = instrument(source);
+    program = new AsyncFunction(
+      '__f',
+      'console',
+      'setTimeout',
+      'setInterval',
+      'clearTimeout',
+      'clearInterval',
+      `"use strict";try{${code}\n}catch(__e){throw __f.fail(__e)}`,
+    );
+  } catch (error) {
+    return done(unreadable(error));
+  }
+
+  const run = new Recorder(limitMs);
+  let failRun: (error: unknown) => void = () => {};
+  const failed = new Promise<never>((_, reject) => (failRun = reject));
+  failed.catch(() => {});
+  const timers = new Timers((error) => failRun(error));
+  const print = (...args: unknown[]) => run.print(args);
+  const console = {
+    log: print,
+    info: print,
+    debug: print,
+    warn: print,
+    error: print,
+    table: print,
+    assert: (ok: unknown, ...args: unknown[]) => {
+      if (!ok) run.print(['Assertion failed:', ...args]);
+    },
+  };
+
+  const onRejection = (event: Event) => {
+    event.preventDefault();
+    failRun((event as PromiseRejectionEvent).reason);
+  };
+  const events = globalThis as unknown as Partial<EventTarget>;
+  events.addEventListener?.('unhandledrejection', onRejection);
+
+  let clock: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    clock = later(() => {
+      run.stopped ??= 'time';
+      reject(new Stopped());
+    }, limitMs);
+  });
+
+  try {
+    const finished = program(
+      run.current,
+      console,
+      (fn: unknown, ms: unknown, ...args: unknown[]) => timers.set(fn, ms, false, args),
+      (fn: unknown, ms: unknown, ...args: unknown[]) => timers.set(fn, ms, true, args),
+      timers.clear,
+      timers.clear,
+    ).then(() => timers.settle());
+    await Promise.race([finished, failed, expired]);
+    return done(run.stopped ? { kind: 'stopped', reason: run.stopped } : { kind: 'finished' }, run);
+  } catch (error) {
+    if (run.stopped) return done({ kind: 'stopped', reason: run.stopped }, run);
+    const from = run.thrown;
+    const line = from && from.error === error ? from.line || null : null;
+    return done({ kind: 'error', message: describe(error), line }, run);
+  } finally {
+    cancel(clock);
+    timers.clearAll();
+    // Anything still waiting on a promise stops at its next step.
+    run.stopped ??= 'time';
+    events.removeEventListener?.('unhandledrejection', onRejection);
+  }
+}
+
+function describe(error: unknown): string {
+  if (error instanceof Error) return clip(`${error.name}: ${error.message}`, 500);
+  return clip(`Threw ${printed(error)}`, 500);
+}
+
+function unreadable(error: unknown): Ending {
+  if (error instanceof UnsupportedCode) {
+    return { kind: 'error', message: error.message, line: error.line };
+  }
+  const { message, loc } = error as { message: string; loc?: { line: number } };
+  return {
+    kind: 'error',
+    message: `SyntaxError: ${message.replace(/ \(\d+:\d+\)$/, '')}`,
+    line: loc?.line ?? null,
+  };
+}

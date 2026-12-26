@@ -1,0 +1,311 @@
+import { parse } from 'acorn';
+
+/**
+ * Rewrites JavaScript so that it reports each step as it runs. The rewrite only
+ * inserts text and never adds a line break, so every line keeps its number.
+ *
+ * Inserted names: `__f` is the current call (see Frame in javascript.ts).
+ *   __f.l = 4;                    the line that is about to run
+ *   __f.s(4, {x: () => x}, 'line')  a step, after the line ran
+ *   __f.v(4, value, {...}, 'test')  a step that also passes a value through
+ */
+
+// Acorn's node types are a closed union that makes generic walking noisy.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Node = any;
+
+interface Scope {
+  names: Set<string>;
+  parent: Scope | null;
+  /** Set on the outermost scope of a function (or of the program). */
+  fn: { used: Set<string>; usesThis: boolean } | null;
+}
+
+export class UnsupportedCode extends Error {
+  constructor(
+    message: string,
+    readonly line: number,
+  ) {
+    super(message);
+  }
+}
+
+const LOOPS = new Set([
+  'ForStatement',
+  'ForOfStatement',
+  'ForInStatement',
+  'WhileStatement',
+  'DoWhileStatement',
+]);
+const FUNCTIONS = new Set([
+  'FunctionDeclaration',
+  'FunctionExpression',
+  'ArrowFunctionExpression',
+]);
+
+export function instrument(source: string): string {
+  const program: Node = parse(source, {
+    ecmaVersion: 'latest',
+    sourceType: 'module',
+    locations: true,
+  });
+  const edits: { at: number; text: string }[] = [];
+  const put = (at: number, text: string) => edits.push({ at, text });
+  const lineOf = (node: Node): number => node.loc.start.line;
+
+  const top: Scope = { names: new Set(), parent: null, fn: { used: new Set(), usesThis: false } };
+  collectVars(program, top.names);
+  statements(program.body, top);
+
+  // Edits were made in visiting order, which is also the right order for edits
+  // that share a position, and Array.prototype.sort is stable.
+  edits.sort((a, b) => a.at - b.at);
+  let out = '';
+  let from = 0;
+  for (const edit of edits) {
+    out += source.slice(from, edit.at) + edit.text;
+    from = edit.at;
+  }
+  return out + source.slice(from);
+
+  function seen(scope: Scope): string {
+    const names: string[] = [];
+    let used: Set<string> | null = null;
+    let usesThis = false;
+    for (let s: Scope | null = scope; s; s = s.parent) {
+      const visible = [...s.names].filter((n) => (used === null || used.has(n)) && !names.includes(n));
+      names.unshift(...visible);
+      if (s.fn && used === null) {
+        used = s.fn.used;
+        usesThis = s.fn.usesThis;
+      }
+    }
+    const parts = names.map((n) => `${n}:()=>${n}`);
+    if (usesThis) parts.unshift('this:()=>this');
+    return `{${parts.join(',')}}`;
+  }
+
+  function passThrough(node: Node, scope: Scope, event: string, at = node) {
+    const line = lineOf(at);
+    put(node.start, `__f.v(${line},(__f.l=${line},`);
+    visit(node, scope);
+    put(node.end, `),${seen(scope)},'${event}')`);
+  }
+
+  function statements(list: Node[], scope: Scope) {
+    for (const node of list) collectLexical(node, scope.names);
+    for (const node of list) statement(node, scope);
+  }
+
+  /** A statement that sits in a list, so text can go before and after it. */
+  function statement(node: Node, scope: Scope) {
+    const line = lineOf(node);
+    switch (node.type) {
+      case 'ImportDeclaration':
+      case 'ExportNamedDeclaration':
+      case 'ExportDefaultDeclaration':
+      case 'ExportAllDeclaration':
+        throw new UnsupportedCode('import and export are not available in a room. Put the code in one file.', line);
+      case 'FunctionDeclaration':
+      case 'EmptyStatement':
+        return visit(node, scope);
+      case 'BreakStatement':
+      case 'ContinueStatement':
+        put(node.start, `__f.l=${line};__f.s(${line},${seen(scope)},'line');`);
+        return;
+    }
+    if (node.directive) return;
+    put(node.start, `__f.l=${line};`);
+    visit(node, scope);
+    const declares = node.type === 'VariableDeclaration' && node.declarations.some((d: Node) => d.init);
+    if (declares || node.type === 'ExpressionStatement') {
+      put(node.end, `;__f.s(${line},${seen(scope)},'line');`);
+    }
+  }
+
+  /** The body of an if or a loop, which may not have braces yet. */
+  function body(node: Node, scope: Scope, first = '') {
+    if (node.type === 'BlockStatement') {
+      put(node.start + 1, first);
+      const inner = child(scope);
+      return statements(node.body, inner);
+    }
+    put(node.start, `{${first}`);
+    statement(node, child(scope));
+    put(node.end, '}');
+  }
+
+  function func(node: Node, scope: Scope, name: string) {
+    const inner: Scope = { names: new Set(), parent: scope, fn: usage(node) };
+    // Inside a named function expression, its own name refers to itself.
+    for (const param of node.params) {
+      collectPattern(param, inner.names);
+      visit(param, scope);
+    }
+    const open = `const __c=__f;{const __f=__c.enter(${JSON.stringify(name)},${lineOf(node)});try{`;
+    const close = '}catch(__e){throw __f.fail(__e)}finally{__f.exit()}}';
+    if (node.body.type === 'BlockStatement') {
+      collectVars(node.body, inner.names);
+      put(node.body.start + 1, open);
+      statements(node.body.body, inner);
+      put(node.body.end - 1, close);
+    } else {
+      // An object literal body has its own parentheses outside the node, so the
+      // arrow keeps an expression body and runs it through a helper function.
+      const tick = node.async ? 'await ' : '';
+      const kind = node.async ? 'async ' : '';
+      put(node.body.start, `(${tick}(${kind}()=>{${open}return `);
+      passThrough(node.body, inner, 'return');
+      put(node.body.end, `${close}})())`);
+    }
+  }
+
+  function visit(node: Node, scope: Scope, name = 'function'): void {
+    if (!node) return;
+    if (FUNCTIONS.has(node.type)) return func(node, scope, node.id?.name ?? name);
+
+    switch (node.type) {
+      case 'BlockStatement':
+      case 'StaticBlock':
+        return statements(node.body, child(scope));
+      case 'IfStatement':
+        passThrough(node.test, scope, 'test');
+        body(node.consequent, scope);
+        if (node.alternate?.type === 'IfStatement') return visit(node.alternate, scope);
+        if (node.alternate) body(node.alternate, scope);
+        return;
+      case 'WhileStatement':
+        passThrough(node.test, scope, 'test');
+        return body(node.body, scope);
+      case 'DoWhileStatement':
+        body(node.body, scope);
+        return passThrough(node.test, scope, 'test');
+      case 'ForStatement': {
+        const inner = child(scope);
+        collectLexical(node.init, inner.names);
+        visit(node.init, inner);
+        if (node.test) passThrough(node.test, inner, 'test');
+        visit(node.update, inner);
+        const line = lineOf(node);
+        return body(node.body, inner, node.test ? '' : `__f.s(${line},${seen(inner)},'loop');`);
+      }
+      case 'ForOfStatement':
+      case 'ForInStatement': {
+        const inner = child(scope);
+        collectLexical(node.left, inner.names);
+        visit(node.left, inner);
+        visit(node.right, scope);
+        const line = lineOf(node);
+        return body(node.body, inner, `__f.l=${line};__f.s(${line},${seen(inner)},'loop');`);
+      }
+      case 'LabeledStatement':
+        // A continue needs its label directly on the loop.
+        if (LOOPS.has(node.body.type)) return visit(node.body, scope);
+        return body(node.body, scope);
+      case 'SwitchStatement': {
+        passThrough(node.discriminant, scope, 'test');
+        const inner = child(scope);
+        for (const c of node.cases) for (const s of c.consequent) collectLexical(s, inner.names);
+        for (const c of node.cases) {
+          visit(c.test, inner);
+          for (const s of c.consequent) statement(s, inner);
+        }
+        return;
+      }
+      case 'TryStatement':
+        visit(node.block, scope);
+        if (node.handler) {
+          const inner = child(scope);
+          if (node.handler.param) {
+            collectPattern(node.handler.param, inner.names);
+            visit(node.handler.param, inner);
+          }
+          visit(node.handler.body, inner);
+        }
+        return visit(node.finalizer, scope);
+      case 'ReturnStatement':
+        if (node.argument) return passThrough(node.argument, scope, 'return', node);
+        put(node.start + 6, ` __f.v(${lineOf(node)},undefined,${seen(scope)},'return')`);
+        return;
+      case 'VariableDeclarator':
+        visit(node.id, scope);
+        return visit(node.init, scope, node.id.name);
+      case 'AssignmentExpression':
+        visit(node.left, scope);
+        return visit(node.right, scope, node.left.name ?? node.left.property?.name);
+      case 'Property':
+      case 'PropertyDefinition':
+      case 'MethodDefinition':
+        if (node.computed) visit(node.key, scope);
+        return visit(node.value, scope, node.key.name ?? String(node.key.value ?? 'function'));
+      case 'ImportExpression':
+        throw new UnsupportedCode('import is not available in a room. Put the code in one file.', lineOf(node));
+    }
+    for (const part of children(node)) visit(part, scope);
+  }
+}
+
+function child(parent: Scope): Scope {
+  return { names: new Set(), parent, fn: null };
+}
+
+function children(node: Node): Node[] {
+  const found: Node[] = [];
+  for (const key of Object.keys(node)) {
+    if (key === 'loc') continue;
+    const value = node[key];
+    if (Array.isArray(value)) found.push(...value.filter((v) => v && typeof v.type === 'string'));
+    else if (value && typeof value.type === 'string') found.push(value);
+  }
+  return found;
+}
+
+/** Names a pattern declares: x, {a, b: c}, [d, ...e], f = 1. */
+function collectPattern(node: Node, into: Set<string>): void {
+  if (!node) return;
+  switch (node.type) {
+    case 'Identifier':
+      into.add(node.name);
+      return;
+    case 'ObjectPattern':
+      for (const p of node.properties) collectPattern(p.type === 'Property' ? p.value : p, into);
+      return;
+    case 'ArrayPattern':
+      for (const e of node.elements) collectPattern(e, into);
+      return;
+    case 'RestElement':
+      return collectPattern(node.argument, into);
+    case 'AssignmentPattern':
+      return collectPattern(node.left, into);
+  }
+}
+
+/** let, const, class and function names declared directly by this statement. */
+function collectLexical(node: Node, into: Set<string>): void {
+  if (!node) return;
+  if (node.type === 'VariableDeclaration' && node.kind !== 'var') {
+    for (const d of node.declarations) collectPattern(d.id, into);
+  } else if (node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration') {
+    into.add(node.id.name);
+  }
+}
+
+/** var names anywhere in this function, but not in functions inside it. */
+function collectVars(node: Node, into: Set<string>): void {
+  if (node.type === 'VariableDeclaration' && node.kind === 'var') {
+    for (const d of node.declarations) collectPattern(d.id, into);
+  }
+  for (const part of children(node)) if (!FUNCTIONS.has(part.type)) collectVars(part, into);
+}
+
+function usage(fn: Node): { used: Set<string>; usesThis: boolean } {
+  const used = new Set<string>();
+  let usesThis = false;
+  const walk = (node: Node) => {
+    if (node.type === 'Identifier') used.add(node.name);
+    if (node.type === 'ThisExpression') usesThis = true;
+    for (const part of children(node)) walk(part);
+  };
+  walk(fn);
+  return { used, usesThis };
+}

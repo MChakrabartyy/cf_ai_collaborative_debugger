@@ -1,0 +1,114 @@
+import { MAX_VALUE_LENGTH, type RecordedValue, type ValueKind } from '../shared/trace';
+
+const MAX_ITEMS = 50;
+const MAX_DEPTH = 3;
+
+export function clip(text: string, length = MAX_VALUE_LENGTH): string {
+  return text.length <= length ? text : `${text.slice(0, length - 1)}…`;
+}
+
+export function kindOf(value: unknown): ValueKind {
+  if (value === null || value === undefined) return 'nothing';
+  switch (typeof value) {
+    case 'number':
+    case 'bigint':
+      return 'number';
+    case 'string':
+      return 'text';
+    case 'boolean':
+      return 'boolean';
+    case 'function':
+      return 'function';
+    case 'object':
+      return Array.isArray(value) ? 'list' : 'object';
+    default:
+      return 'other';
+  }
+}
+
+export function record(value: unknown): RecordedValue {
+  return { kind: kindOf(value), text: clip(inspect(value)) };
+}
+
+/** How console.log shows one argument: text is bare at the top level only. */
+export function printed(value: unknown): string {
+  return typeof value === 'string' ? value : inspect(value);
+}
+
+/** Prints a value without running the person's getters or toString methods. */
+export function inspect(value: unknown): string {
+  try {
+    return write(value, 0, []);
+  } catch {
+    return '(could not be read)';
+  }
+}
+
+function write(value: unknown, depth: number, parents: object[]): string {
+  if (typeof value === 'string') return JSON.stringify(clip(value, MAX_VALUE_LENGTH * 5));
+  if (typeof value === 'bigint') return `${value}n`;
+  if (typeof value === 'function') {
+    const name = Object.getOwnPropertyDescriptor(value, 'name')?.value;
+    return typeof name === 'string' && name ? `[function ${name}]` : '[function]';
+  }
+  if (typeof value !== 'object' || value === null) {
+    return Object.is(value, -0) ? '-0' : String(value);
+  }
+  if (parents.includes(value)) return '[circular]';
+  if (value instanceof Error) return `${value.name}: ${value.message}`;
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString();
+  }
+  if (value instanceof RegExp) return String(value);
+  if (value instanceof Promise) return 'Promise';
+
+  const inner = [...parents, value];
+  const next = (item: unknown) => write(item, depth + 1, inner);
+
+  if (Array.isArray(value) || ArrayBuffer.isView(value)) {
+    const list = value as unknown as ArrayLike<unknown>;
+    if (depth >= MAX_DEPTH) return `[${list.length} items]`;
+    const parts: string[] = [];
+    for (let i = 0; i < Math.min(list.length ?? 0, MAX_ITEMS); i++) {
+      parts.push(i in list ? next(list[i]) : 'empty');
+    }
+    return wrap('[', parts, (list.length ?? 0) - MAX_ITEMS, ']');
+  }
+  if (value instanceof Map) {
+    if (depth >= MAX_DEPTH) return `Map(${value.size})`;
+    const parts = take(value.entries()).map(([k, v]) => `${next(k)} => ${next(v)}`);
+    return wrap(`Map(${value.size}) {`, parts, value.size - MAX_ITEMS, '}');
+  }
+  if (value instanceof Set) {
+    if (depth >= MAX_DEPTH) return `Set(${value.size})`;
+    return wrap(`Set(${value.size}) {`, take(value.values()).map(next), value.size - MAX_ITEMS, '}');
+  }
+
+  const proto = Object.getPrototypeOf(value);
+  const maker = proto && Object.getOwnPropertyDescriptor(proto, 'constructor')?.value;
+  const type = typeof maker === 'function' && maker !== Object ? `${maker.name} ` : '';
+  if (depth >= MAX_DEPTH) return `${type}{…}`;
+  const keys = Object.keys(value);
+  const parts = keys.slice(0, MAX_ITEMS).map((key) => {
+    const slot = Object.getOwnPropertyDescriptor(value, key);
+    const shown = slot && 'value' in slot ? next(slot.value) : '[getter]';
+    return `${/^[\w$]+$/.test(key) ? key : JSON.stringify(key)}: ${shown}`;
+  });
+  return wrap(`${type}{`, parts, keys.length - MAX_ITEMS, '}');
+}
+
+function take<T>(items: Iterable<T>): T[] {
+  const out: T[] = [];
+  for (const item of items) {
+    if (out.length >= MAX_ITEMS) break;
+    out.push(item);
+  }
+  return out;
+}
+
+function wrap(open: string, parts: string[], hidden: number, close: string): string {
+  if (hidden > 0) parts.push(`${hidden} more`);
+  if (parts.length === 0) return `${open}${close}`;
+  const pad = open.endsWith('{') ? ' ' : '';
+  return `${open}${pad}${parts.join(', ')}${pad}${close}`;
+}

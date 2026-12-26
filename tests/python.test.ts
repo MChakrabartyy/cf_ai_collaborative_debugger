@@ -1,0 +1,64 @@
+import { loadPyodide } from 'pyodide';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { pythonRecorder } from '../recorder/python';
+import type { Recording } from '../shared/trace';
+
+let run: (source: string) => Recording;
+beforeAll(async () => {
+  run = pythonRecorder(await loadPyodide(), 1500);
+}, 60_000);
+
+const brief = (r: Recording) =>
+  r.steps.map((s) =>
+    [s.line, s.event, ...Object.entries(s.values).map(([k, v]) => `${k}=${v.text}`), s.result && `-> ${s.result.text}`]
+      .filter((x) => x !== undefined)
+      .join(' '),
+  );
+
+describe('Python steps', () => {
+  it('records the shared default list bug', () => {
+    const r = run('def add(x, seen=[]):\n    seen.append(x)\n    return seen\n\na = add(1)\nb = add(2)\nprint(a, b)');
+    expect(brief(r)).toEqual([
+      '1 line',
+      '2 line x=1 seen=[1]',
+      '3 return x=1 seen=[1] -> [1]',
+      '5 line a=[1]',
+      '2 line x=2 seen=[1, 2]',
+      '3 return x=2 seen=[1, 2] -> [1, 2]',
+      '6 line a=[1, 2] b=[1, 2]',
+      '7 line a=[1, 2] b=[1, 2]',
+    ]);
+    expect(r.output).toEqual(['[1, 2] [1, 2]']);
+    expect(r.steps[1]).toMatchObject({ fn: 'add', depth: 1 });
+    expect(r.ending).toEqual({ kind: 'finished' });
+  });
+  it('names the deepest line that failed', () => {
+    const r = run('def f(d):\n    return d["x"]\n\nf({"x": 1})\nf({})');
+    expect(r.ending).toEqual({ kind: 'error', message: "KeyError: 'x'", line: 2 });
+  });
+  it('carries on after a caught error', () => {
+    const r = run('try:\n    int("x")\nexcept ValueError:\n    ok = True\nprint(ok)');
+    expect(r.output).toEqual(['True']);
+    expect(r.ending.kind).toBe('finished');
+  });
+  it('reports a syntax error with its line', () => {
+    expect(run('a = 1\nif a\n  pass').ending).toMatchObject({ kind: 'error', line: 2 });
+  });
+  it('stops endless loops, even ones that catch everything', () => {
+    expect(run('while True:\n    pass').ending).toEqual({ kind: 'stopped', reason: 'steps' });
+    expect(run('while True:\n    try:\n        1/0\n    except Exception:\n        pass').ending.kind).toBe('stopped');
+  });
+  it('starts every run clean', () => {
+    run('left_over = 1');
+    expect(run('print(left_over)').ending).toMatchObject({ kind: 'error', line: 1 });
+  });
+  it('runs classes, generators and the standard library', () => {
+    const r = run('from collections import Counter\nclass P:\n    def __init__(self, n):\n        self.n = n\n    def __repr__(self):\n        return f"P({self.n})"\np = P(1)\nprint(p, sum(x for x in range(3)), Counter("aab")["a"], end="!")');
+    expect(r.output).toEqual(['P(1) 3 2!']);
+    expect(r.steps.at(-1)?.values.p?.text).toBe('P(1)');
+    expect(r.ending).toEqual({ kind: 'finished' });
+  });
+  it('explains that input is not available', () => {
+    expect(run('n = input()').ending).toMatchObject({ kind: 'error', line: 1 });
+  });
+});

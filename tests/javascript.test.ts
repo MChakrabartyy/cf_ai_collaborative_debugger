@@ -1,0 +1,143 @@
+import { describe, expect, it } from 'vitest';
+import { recordJavaScript } from '../recorder/javascript';
+import type { Recording } from '../shared/trace';
+
+const run = (source: string, ms?: number) => recordJavaScript(source, ms);
+/** Each step as [line, event, name=value...], which is easy to check by hand. */
+const brief = (r: Recording) =>
+  r.steps.map((s) =>
+    [s.line, s.event, ...Object.entries(s.values).map(([k, v]) => `${k}=${v.text}`), s.result && `-> ${s.result.text}`]
+      .filter((x) => x !== undefined)
+      .join(' '),
+  );
+
+describe('JavaScript steps', () => {
+  it('records the cart bug the way a person would walk through it', async () => {
+    const r = await run(`function total(items) {
+  let sum = 0;
+  for (const item of items) {
+    sum = sum + item.price;
+  }
+  return sum;
+}
+const cart = [{ price: 12 }, { price: "28" }];
+console.log(total(cart));`);
+    const items = 'items=[{ price: 12 }, { price: "28" }]';
+    expect(brief(r)).toEqual([
+      '8 line cart=[{ price: 12 }, { price: "28" }]',
+      `2 line ${items} sum=0`,
+      `3 loop ${items} sum=0 item={ price: 12 }`,
+      `4 line ${items} sum=12 item={ price: 12 }`,
+      `3 loop ${items} sum=12 item={ price: "28" }`,
+      `4 line ${items} sum="1228" item={ price: "28" }`,
+      `6 return ${items} sum="1228" -> "1228"`,
+      '9 line cart=[{ price: 12 }, { price: "28" }]',
+    ]);
+    expect(r.output).toEqual(['1228']);
+    expect(r.ending).toEqual({ kind: 'finished' });
+    expect(r.steps.at(-1)).toMatchObject({ fn: null, depth: 0, printed: 1 });
+    expect(r.steps[1]).toMatchObject({ fn: 'total', depth: 1, printed: 0 });
+  });
+
+  it('records every test of a counting loop, including the last one', async () => {
+    const r = await run('for (let i = 0; i < 2; i++) console.log(i);');
+    expect(brief(r)).toEqual([
+      '1 test i=0 -> true',
+      '1 line i=0',
+      '1 test i=1 -> true',
+      '1 line i=1',
+      '1 test i=2 -> false',
+    ]);
+  });
+
+  it('gives each call of a recursive function its own number', async () => {
+    const r = await run('const f = (n) => n === 0 ? 0 : n + f(n - 1);\nf(2);');
+    const returns = r.steps.filter((s) => s.event === 'return');
+    expect(returns.map((s) => [s.fn, s.depth, s.result?.text])).toEqual([
+      ['f', 3, '0'],
+      ['f', 2, '1'],
+      ['f', 1, '3'],
+    ]);
+    expect(new Set(returns.map((s) => s.frame)).size).toBe(3);
+  });
+
+  it('names the deepest line that failed', async () => {
+    const r = await run('function name(u) {\n  return u.name.toUpperCase();\n}\nname({ name: "a" });\nname({});');
+    expect(r.ending).toMatchObject({ kind: 'error', line: 2 });
+    expect(r.steps.at(-1)?.line).toBe(4);
+  });
+
+  it('carries on after an error that the code catches', async () => {
+    const r = await run('let ok = false;\ntry {\n  null.x;\n} catch (e) {\n  ok = true;\n}\nthrow new Error("later");');
+    expect(r.steps.at(-1)?.values.ok?.text).toBe('true');
+    expect(r.ending).toEqual({ kind: 'error', message: 'Error: later', line: 7 });
+  });
+
+  it('reports a syntax error with its line', async () => {
+    const r = await run('let a = 1;\nlet b = ;');
+    expect(r.ending).toEqual({ kind: 'error', message: 'SyntaxError: Unexpected token', line: 2 });
+  });
+
+  it('waits for promises and timers', async () => {
+    const r = await run(`const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+await wait(5);
+console.log("one");
+setTimeout(() => { console.log("two"); }, 5);`);
+    expect(r.output).toEqual(['one', 'two']);
+    expect(r.ending.kind).toBe('finished');
+  });
+});
+
+describe('JavaScript that is hard to rewrite', () => {
+  const cases: [string, string, string[]][] = [
+    ['no semicolons', 'let a = 1\nlet b = [1, 2]\n;[a, b[0]] = [b[1], a]\nconsole.log(a, b[0])', ['2 1']],
+    ['no braces', 'let n = 3, s = ""\nwhile (n) if (n-- % 2) s += "o"; else s += "e"\nconsole.log(s)', ['oeo']],
+    ['do while', 'let n = 0\ndo n++; while (n < 3)\nconsole.log(n)', ['3']],
+    ['arrow returning an object', 'const f = (x) => ({ x });\nconsole.log(f(1))', ['{ x: 1 }']],
+    ['arrow returning an arrow', 'const add = a => b => a + b\nconsole.log(add(1)(2))', ['3']],
+    ['async arrow', 'const f = async (x) => (await x) + 1;\nconsole.log(await f(Promise.resolve(1)))', ['2']],
+    ['labels', 'outer: for (const a of [1, 2]) { for (const b of [1, 2]) { if (b === 2) continue outer; console.log(a, b) } }', ['1 1', '2 1']],
+    ['switch', 'function f(x) { switch (x) { case 1: return "one"; default: { break } } return }\nconsole.log(f(1), f(2))', ['one undefined']],
+    ['generator', 'function* g() { const got = yield 1; yield got * 2 }\nconst it = g(); it.next();\nconsole.log(it.next(4).value)', ['8']],
+    ['class with fields, super and getters', 'class A { #n = 1; get n() { return this.#n } static make() { return new this() } }\nclass B extends A { constructor() { super(); this.m = 2 } }\nconst b = B.make()\nconsole.log(b.n + b.m)', ['3']],
+    ['destructuring with defaults', 'const { a = 1, ...rest } = { b: 2 }; function f([x, y = x] = [5]) { return x + y }\nconsole.log(a, rest, f())', ['1 { b: 2 } 10']],
+    ['shadowed names', 'const x = 1; { const x = 2; console.log(x) } const f = (x) => { { let x = 4; } return x }\nconsole.log(f(3), x)', ['2', '3 1']],
+    ['names used before they exist', 'function f() { return later } const later = 5\nconsole.log(f())', ['5']],
+    ['hoisted function in a block', '{ console.log(f()); function f() { return 1 } }', ['1']],
+    ['finally', 'function f() { try { return "try" } finally { console.log("finally") } }\nconsole.log(f())', ['finally', 'try']],
+    ['tagged and nested templates', 'const t = (s, ...v) => s.raw.join("|") + v;\nconsole.log(t`a${[1].map((x) => `${x + 1}`)}b`)', ['a|b2']],
+    ['this in methods', 'const o = { n: 2, twice() { return [1].map(() => this.n * 2)[0] } };\nconsole.log(o.twice())', ['4']],
+    ['getters are not run', 'let hits = 0; const o = { get x() { hits++; return 1 } };\nconsole.log(o, hits)', ['{ x: [getter] } 0']],
+    ['circular objects', 'const o = {}; o.me = o; console.log(o)', ['{ me: [circular] }']],
+    ['maps and sets', 'console.log(new Map([["a", 1]]), new Set([1]))', ['Map(1) { "a" => 1 } Set(1) { 1 }']],
+    ['own names called console and self', 'const self = 1; { const console = 2 } console.log(self)', ['1']],
+  ];
+  it.each(cases)('%s', async (_, source, output) => {
+    const r = await run(source);
+    expect(r.ending).toEqual({ kind: 'finished' });
+    expect(r.output).toEqual(output);
+  });
+});
+
+describe('JavaScript limits', () => {
+  const stopped = (reason: string) => ({ kind: 'stopped', reason });
+  it('stops an endless loop', async () => {
+    expect((await run('while (true) {}')).ending).toEqual(stopped('steps'));
+    expect((await run('for (;;) { try { null.x } catch {} }')).ending).toEqual(stopped('steps'));
+  });
+  it('stops code that waits for ever', async () => {
+    expect((await run('await new Promise(() => {})', 50)).ending).toEqual(stopped('time'));
+    expect((await run('setInterval(() => {}, 5)', 50)).ending).toEqual(stopped('time'));
+  });
+  it('stops a recording that gets too big', async () => {
+    const r = await run('const big = Array.from({ length: 40 }, () => "x".repeat(300)); const all = {};\nfor (let i = 0; i < 4000; i++) { console.log("y".repeat(2000)) }');
+    expect(r.ending).toEqual(stopped('size'));
+    expect(JSON.stringify(r).length).toBeLessThan(1_000_000);
+  });
+  it('ends endless recursion with the real error', async () => {
+    expect((await run('function f() { f() }\nf()')).ending).toMatchObject({ kind: 'error', message: expect.stringContaining('call stack') });
+  });
+  it('refuses import', async () => {
+    expect((await run('import fs from "fs"')).ending).toMatchObject({ kind: 'error', line: 1 });
+  });
+});

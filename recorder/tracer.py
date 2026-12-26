@@ -1,0 +1,225 @@
+"""Records a Python program step by step. Runs inside Pyodide, in the browser."""
+
+import builtins
+import json
+import reprlib
+import sys
+import time
+
+FILE = "main.py"
+
+
+class Stopped(BaseException):
+    """Raised to end a run. Not an Exception, so `except Exception` lets it through."""
+
+
+class Shown(reprlib.Repr):
+    def __init__(self):
+        super().__init__()
+        self.maxlevel = 4
+        self.maxlist = self.maxtuple = self.maxset = self.maxfrozenset = 50
+        self.maxdict = self.maxdeque = self.maxarray = 50
+        self.maxstring = 1000
+        self.maxlong = 100
+        self.maxother = 200
+
+
+SHOWN = Shown()
+
+
+def clip(text, length):
+    return text if len(text) <= length else text[: length - 1] + "…"
+
+
+def kind_of(value):
+    if value is None:
+        return "nothing"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, (int, float, complex)):
+        return "number"
+    if isinstance(value, (str, bytes)):
+        return "text"
+    if isinstance(value, (list, tuple, set, frozenset, range)):
+        return "list"
+    if callable(value):
+        return "function"
+    return "object"
+
+
+def shown(value, length):
+    try:
+        text = SHOWN.repr(value)
+    except Stopped:
+        raise
+    except BaseException:
+        text = "(could not be read)"
+    return {"kind": kind_of(value), "text": clip(text, length)}
+
+
+class Printer:
+    """Stands in for sys.stdout and keeps one entry per printed line."""
+
+    def __init__(self, recorder):
+        self.recorder = recorder
+        self.lines = []
+        self.rest = ""
+
+    def write(self, text):
+        self.recorder.check()
+        text = str(text)
+        self.recorder.grow(len(text))
+        *lines, self.rest = (self.rest + text).split("\n")
+        self.lines.extend(clip(line, 2000) for line in lines)
+        return len(text)
+
+    def flush(self):
+        pass
+
+    def close_line(self):
+        if self.rest:
+            self.lines.append(clip(self.rest, 2000))
+            self.rest = ""
+
+
+class Recorder:
+    def __init__(self, max_steps, max_ms, max_bytes, max_text):
+        self.max_steps = max_steps
+        self.max_bytes = max_bytes * 0.8
+        self.max_text = max_text
+        self.deadline = time.monotonic() + max_ms / 1000
+        self.steps = []
+        self.size = 0
+        self.stopped = None
+        self.frames = {}
+        self.count = 0
+        self.printer = Printer(self)
+
+    def stop(self, reason):
+        self.stopped = self.stopped or reason
+        raise Stopped()
+
+    def check(self):
+        if self.stopped:
+            raise Stopped()
+        if time.monotonic() > self.deadline:
+            self.stop("time")
+
+    def grow(self, by):
+        self.size += by
+        if self.size > self.max_bytes:
+            self.stop("size")
+
+    def step(self, frame, state, result=None):
+        self.check()
+        if len(self.steps) >= self.max_steps:
+            self.stop("steps")
+        at_top = state["depth"] == 0
+        names = dict(frame.f_locals)
+        if not at_top:
+            for name in frame.f_code.co_names:
+                if name in frame.f_globals:
+                    names.setdefault(name, frame.f_globals[name])
+        values = {}
+        size = 90
+        for name, value in names.items():
+            if name.startswith(("__", ".")) or isinstance(value, type(sys)):
+                continue
+            seen = shown(value, self.max_text)
+            if seen["kind"] == "function":
+                continue
+            values[name] = seen
+            size += len(name) + len(seen["text"]) + 32
+        self.grow(size)
+        step = {
+            "line": state["line"],
+            "event": "line",
+            "fn": None if at_top else frame.f_code.co_name.strip("<>"),
+            "frame": state["id"],
+            "depth": state["depth"],
+            "values": values,
+            "printed": len(self.printer.lines),
+        }
+        if result is not None:
+            step["event"] = "return"
+            step["result"] = result
+        self.steps.append(step)
+
+    def trace(self, frame, event, arg):
+        if frame.f_code.co_filename != FILE:
+            return None
+        self.check()
+        state = self.frames.get(frame)
+        if state is None:
+            caller = frame.f_back
+            while caller is not None and caller not in self.frames:
+                caller = caller.f_back
+            depth = self.frames[caller]["depth"] + 1 if caller else 0
+            state = {"id": self.count, "depth": depth, "line": None, "raised": False}
+            self.count += 1
+            self.frames[frame] = state
+
+        if event == "line":
+            # The event comes before a line runs, so this one completes the last.
+            if state["line"] is not None and not state["raised"]:
+                self.step(frame, state)
+            state["line"] = frame.f_lineno
+            state["raised"] = False
+        elif event == "exception":
+            state["raised"] = True
+        elif event == "return":
+            if state["line"] is not None and not state["raised"]:
+                is_call = state["depth"] > 0 and frame.f_code.co_name != "<module>"
+                self.step(frame, state, shown(arg, self.max_text) if is_call else None)
+            state["line"] = None
+        return self.trace
+
+
+def error_line(error):
+    line = None
+    tb = error.__traceback__
+    while tb is not None:
+        if tb.tb_frame.f_code.co_filename == FILE:
+            line = tb.tb_lineno
+        tb = tb.tb_next
+    return line
+
+
+def no_input(prompt=""):
+    raise RuntimeError("input() is not available in a room. Put the value in the code instead.")
+
+
+def record(source, max_steps, max_ms, max_bytes, max_text):
+    recorder = Recorder(max_steps, max_ms, max_bytes, max_text)
+    ending = {"kind": "finished"}
+    try:
+        code = compile(source, FILE, "exec")
+    except (SyntaxError, ValueError) as error:
+        message = f"{type(error).__name__}: {getattr(error, 'msg', None) or error}"
+        ending = {"kind": "error", "message": message, "line": getattr(error, "lineno", None)}
+        return json.dumps({"steps": [], "output": [], "ending": ending})
+
+    out, err, ask = sys.stdout, sys.stderr, builtins.input
+    sys.stdout = sys.stderr = recorder.printer
+    builtins.input = no_input
+    scope = {"__name__": "__main__", "__builtins__": builtins}
+    try:
+        sys.settrace(recorder.trace)
+        try:
+            exec(code, scope)
+        finally:
+            sys.settrace(None)
+    except Stopped:
+        pass
+    except SystemExit:
+        pass
+    except BaseException as error:
+        message = clip(f"{type(error).__name__}: {error}".rstrip(": "), 500)
+        ending = {"kind": "error", "message": message, "line": error_line(error)}
+    finally:
+        sys.stdout, sys.stderr, builtins.input = out, err, ask
+
+    recorder.printer.close_line()
+    if recorder.stopped:
+        ending = {"kind": "stopped", "reason": recorder.stopped}
+    return json.dumps({"steps": recorder.steps, "output": recorder.printer.lines, "ending": ending})

@@ -62,5 +62,3 @@ Thumbs.db
 # Optional eslint cache
 .eslintcache
 
-# Worker generated files
-worker/
