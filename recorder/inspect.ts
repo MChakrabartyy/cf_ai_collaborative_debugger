@@ -70,7 +70,7 @@ function write(value: unknown, depth: number, parents: object[]): string {
     if (depth >= MAX_DEPTH) return `[${list.length} items]`;
     const parts: string[] = [];
     for (let i = 0; i < Math.min(list.length ?? 0, MAX_ITEMS); i++) {
-      parts.push(i in list ? next(list[i]) : 'empty');
+      parts.push(i in list ? slot(value, i, next) : 'empty');
     }
     return wrap('[', parts, (list.length ?? 0) - MAX_ITEMS, ']');
   }
@@ -95,6 +95,13 @@ function write(value: unknown, depth: number, parents: object[]): string {
     return `${/^[\w$]+$/.test(key) ? key : JSON.stringify(key)}: ${shown}`;
   });
   return wrap(`${type}{`, parts, keys.length - MAX_ITEMS, '}');
+}
+
+/** One item of a list. Somebody's getter is named, not run. */
+function slot(list: object, i: number, next: (item: unknown) => string): string {
+  if (!Array.isArray(list)) return next((list as ArrayLike<unknown>)[i]);
+  const own = Object.getOwnPropertyDescriptor(list, i);
+  return own && 'value' in own ? next(own.value) : '[getter]';
 }
 
 function take<T>(items: Iterable<T>): T[] {

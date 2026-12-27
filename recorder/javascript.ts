@@ -31,7 +31,10 @@ class Recorder {
   calls: Record<number, Call> = {};
   output: string[] = [];
   stopped: StopReason | null = null;
+  readonly root: Frame;
   current: Frame;
+  /** Nothing in the program is calling right now: a timer or a promise is. */
+  outside = false;
   frames = 0;
   thrown: { error: unknown; line: number } | null = null;
   private readonly refs = new WeakMap<object, number>();
@@ -41,7 +44,13 @@ class Recorder {
 
   constructor(limitMs: number) {
     this.deadline = now() + limitMs;
-    this.current = new Frame(this, null, 0, null);
+    this.root = this.current = new Frame(this, null, 0, null);
+  }
+
+  /** The next call will come from the event loop. */
+  leave(): void {
+    this.current = this.root;
+    this.outside = true;
   }
 
   stop(reason: StopReason): never {
@@ -77,8 +86,9 @@ class Recorder {
 }
 
 class Frame {
-  /** The line that is running now. */
-  l = 0;
+  private line = 0;
+  /** True once an await has given control away. Then nobody waits for this call to return. */
+  private paused = false;
   readonly id: number;
   private readonly calledAt: number | null;
 
@@ -89,7 +99,40 @@ class Frame {
     private readonly caller: Frame | null,
   ) {
     this.id = run.frames++;
-    this.calledAt = caller?.l || null;
+    this.calledAt = run.outside ? null : caller?.line || null;
+  }
+
+  /** The line that is running now. Setting it also says that this call is the one running. */
+  set l(line: number) {
+    this.line = line;
+    this.resume();
+  }
+  get l(): number {
+    return this.line;
+  }
+
+  private resume(): void {
+    this.run.current = this;
+    this.run.outside = false;
+  }
+
+  /** Just before an await gives control away. */
+  w<T>(value: T): T {
+    this.exit();
+    this.paused = true;
+    return value;
+  }
+
+  /** Just before a yield, which always goes back to whoever asked for the value. */
+  y<T>(value: T): T {
+    if (this.caller) this.run.current = this.caller;
+    return value;
+  }
+
+  /** Back from an await or a yield. */
+  r<T>(value: T): T {
+    this.resume();
+    return value;
   }
 
   /** Lists this call and everything that led to it. Calls without a step are left out. */
@@ -105,12 +148,12 @@ class Frame {
     this.run.check();
     const frame = new Frame(this.run, fn, this.run.current.depth + 1, this.run.current);
     frame.l = line;
-    this.run.current = frame;
     return frame;
   }
 
   exit(): void {
-    if (this.caller) this.run.current = this.caller;
+    if (this.paused) this.run.leave();
+    else if (this.caller) this.run.current = this.caller;
   }
 
   /** Remembers where an error first came from, on its way out. */
@@ -123,7 +166,7 @@ class Frame {
     const { run } = this;
     run.check();
     if (run.steps.length >= MAX_STEPS) run.stop('steps');
-    run.current = this;
+    this.resume();
     this.list();
     const values: Step['values'] = {};
     let size = 90;
@@ -164,13 +207,17 @@ class Timers {
   private next = 1;
   private idle: (() => void) | null = null;
 
-  constructor(private readonly onError: (error: unknown) => void) {}
+  constructor(
+    private readonly onTick: () => void,
+    private readonly onError: (error: unknown) => void,
+  ) {}
 
   set = (fn: unknown, ms: unknown, repeat: boolean, args: unknown[]): number => {
     if (typeof fn !== 'function') throw new TypeError('A timer needs a function to call.');
     const id = this.next++;
     const start = () => this.live.set(id, later(tick, Number(ms) || 0));
     const tick = () => {
+      this.onTick();
       try {
         fn(...args);
       } catch (error) {
@@ -234,7 +281,7 @@ export async function recordJavaScript(source: string, limitMs = MAX_RUN_MS): Pr
   let failRun: (error: unknown) => void = () => {};
   const failed = new Promise<never>((_, reject) => (failRun = reject));
   failed.catch(() => {});
-  const timers = new Timers((error) => failRun(error));
+  const timers = new Timers(() => run.leave(), (error) => failRun(error));
   const print = (...args: unknown[]) => run.print(args);
   const console = {
     log: print,

@@ -8,6 +8,7 @@ import { parse } from 'acorn';
  *   __f.l = 4;                    the line that is about to run
  *   __f.s(4, {x: () => x}, 'line')  a step, after the line ran
  *   __f.v(4, value, {...}, 'test')  a step that also passes a value through
+ *   __f.r(await __f.w(value))     a pause, so other calls are not taken for this one's
  */
 
 // Acorn's node types are a closed union that makes generic walking noisy.
@@ -238,6 +239,15 @@ export function instrument(source: string): string {
       case 'MethodDefinition':
         if (node.computed) visit(node.key, scope);
         return visit(node.value, scope, node.key.name ?? String(node.key.value ?? 'function'));
+      case 'AwaitExpression':
+      case 'YieldExpression':
+        if (node.delegate) break;
+        put(node.start, '__f.r(');
+        // Both words have five letters. What follows may start with a bracket.
+        put(node.start + 5, node.type === 'AwaitExpression' ? ' __f.w(' : ' __f.y(');
+        visit(node.argument, scope);
+        put(node.end, '))');
+        return;
       case 'ImportExpression':
         throw new UnsupportedCode('import is not available in a room. Put the code in one file.', lineOf(node));
     }

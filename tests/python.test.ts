@@ -70,6 +70,12 @@ describe('Python steps', () => {
     expect(alsoKnownAs(r.steps[at]!, above, 'items')).toEqual(['ana', 'ben']);
   });
 
+  it('shows a last line that has no line break', () => {
+    const r = run('print("a")\nprint("b", end="")');
+    expect(r.output).toEqual(['a', 'b']);
+    expect(r.steps.map((s) => s.printed)).toEqual([1, 2]);
+  });
+
   it('says why a package is missing', () => {
     expect(run('import numpy').ending).toMatchObject({ line: 1, message: expect.stringContaining('standard library, but no other packages') });
   });

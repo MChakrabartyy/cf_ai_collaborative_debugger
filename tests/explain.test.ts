@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { recordJavaScript } from '../recorder/javascript';
-import { alsoKnownAs, callers, historyOf } from '../shared/explain';
+import type { Run } from '../shared/trace';
+import { alsoKnownAs, callers, firstDifference, historyOf } from '../shared/explain';
 
 const lastIn = (steps: { fn: string | null }[], fn: string) => steps.map((s) => s.fn).lastIndexOf(fn);
 
@@ -53,6 +54,59 @@ up(10);`);
     const calls = { 1: { fn: 'a', caller: 2, line: 1 }, 2: { fn: 'b', caller: 1, line: 1 } };
     expect(callers({ language: 'javascript', source: '', steps: [step], calls, output: [], ending: { kind: 'finished' } }, 0).length).toBeLessThanOrEqual(1000);
   });
+});
+
+describe('calls that wait', () => {
+  const madeBy = async (source: string, fn: string) => {
+    const run = await recordJavaScript(source);
+    expect(run.ending).toEqual({ kind: 'finished' });
+    const first = new Map(run.steps.map((s, i) => [s.frame, i] as const).reverse());
+    return [...first.values()].reverse().filter((i) => run.steps[i]!.fn === fn)
+      .map((i) => callers(run, i).map((c) => `${c.fn ?? 'main'} ${c.line}`).join(' < '));
+  };
+  const wait = 'const wait = () => new Promise((done) => setTimeout(done, 1));\n';
+
+  it('gives calls started together the same caller', async () => {
+    expect(await madeBy(`${wait}async function f(n) { await wait(); return n; }
+await Promise.all([f(1), f(2), f(3)]);`, 'f')).toEqual(['main 3', 'main 3', 'main 3']);
+  });
+
+  it('knows who calls after a wait, in the same expression too', async () => {
+    expect(await madeBy(`${wait}function g(n) { return n; }
+async function f(n) { return g(await wait() ?? n); }
+await Promise.all([f(1), f(2)]);`, 'g')).toEqual(['f 3 < main 4', 'f 3 < main 4']);
+  });
+
+  it('does not blame a waiting call for what a timer or a generator does', async () => {
+    expect(await madeBy(`${wait}function tick() { const t = 1; }
+async function f() { await wait(); await wait(); }
+setTimeout(tick, 1);
+await f();`, 'tick')).toEqual(['main null']);
+    expect(await madeBy(`function h(n) { return n; }
+function* two() { yield 1; yield (2, 3); yield; }
+const all = [...two(), h(1)];`, 'h')).toEqual(['main 3']);
+  });
+
+  it('still finds the line of an error after a wait', async () => {
+    const run = await recordJavaScript(`${wait}await wait();\nconst x = 1;\nnull.x;`);
+    expect(run.ending).toMatchObject({ kind: 'error', line: 4 });
+  });
+});
+
+it('sees a difference in what was printed, tested or returned', async () => {
+  const run = async (source: string) => (await recordJavaScript(source)) as Run;
+  expect(firstDifference(await run('console.log(1)'), await run('console.log(2)'))).toBe(0);
+  const f = (n: number) => `const f = () => ${n};\nconst a = 1;\nif (f() > 1) a;`;
+  expect(firstDifference(await run(f(1)), await run(f(2)))).toBe(2); // const f, const a, then the return
+  expect(firstDifference(await run(f(1)), await run(f(1)))).toBe(-1);
+});
+
+it('does not run a getter inside a list', async () => {
+  const run = await recordJavaScript(`const list = [1];
+Object.defineProperty(list, 0, { get() { console.log('ran'); return 1; } });
+const x = 1;`);
+  expect(run.output).toEqual([]);
+  expect(run.steps.at(-1)!.values.list!.text).toBe('[[getter]]');
 });
 
 describe('TypeScript', () => {

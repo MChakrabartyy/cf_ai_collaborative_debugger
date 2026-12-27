@@ -95,6 +95,8 @@ class Printer:
         if self.rest:
             self.lines.append(clip(self.rest, 2000))
             self.rest = ""
+            return True
+        return False
 
 
 class Recorder:
@@ -272,7 +274,9 @@ def record(source, max_steps, max_ms, max_bytes, max_text):
     finally:
         sys.stdout, sys.stderr, builtins.input = out, err, ask
 
-    recorder.printer.close_line()
+    if recorder.printer.close_line() and recorder.steps:
+        # The last line had no line break, so the last step has not counted it yet.
+        recorder.steps[-1]["printed"] = len(recorder.printer.lines)
     if recorder.stopped:
         ending = {"kind": "stopped", "reason": recorder.stopped}
     return json.dumps({"steps": recorder.steps, "calls": recorder.calls, "output": recorder.printer.lines, "ending": ending})

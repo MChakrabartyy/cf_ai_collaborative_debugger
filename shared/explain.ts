@@ -92,6 +92,8 @@ export function alsoKnownAs(step: Step, above: Caller[], name: string): string[]
   return [...new Set([...here, ...there])];
 }
 
+const printedAt = ({ steps, output }: Run, i: number) => JSON.stringify(output.slice(steps[i - 1]?.printed ?? 0, steps[i]!.printed));
+
 // The numbers in `ref` are left out, because one more object early on shifts them all.
 function sameValues(a: Step, b: Step): boolean {
   const names = Object.keys(a.values);
@@ -104,7 +106,9 @@ export function firstDifference(a: Run, b: Run): number {
   const length = Math.min(a.steps.length, b.steps.length);
   for (let i = 0; i < length; i++) {
     const [x, y] = [a.steps[i]!, b.steps[i]!];
-    if (x.line !== y.line || !sameValues(x, y)) return i;
+    const same = x.line === y.line && x.event === y.event && x.result?.text === y.result?.text && x.result?.kind === y.result?.kind
+      && sameValues(x, y) && printedAt(a, i) === printedAt(b, i);
+    if (!same) return i;
   }
   return a.steps.length === b.steps.length ? -1 : length;
 }
