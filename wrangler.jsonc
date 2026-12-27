@@ -12,9 +12,8 @@
   },
   "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "RoomObject" }, { "name": "TOOLS", "class_name": "ToolsObject" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RoomObject", "ToolsObject"] }],
-  // The id is filled in when the database is made, right before the first deploy.
   "d1_databases": [
-    { "binding": "DB", "database_name": "collabcode", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "collabcode", "database_id": "5cdbde79-86a3-4cdc-8105-1fd112b0aeef", "migrations_dir": "migrations" }
   ],
   "ratelimits": [
     { "name": "REQUEST_LIMIT", "namespace_id": "4100", "simple": { "limit": 240, "period": 60 } },
