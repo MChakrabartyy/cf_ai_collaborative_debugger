@@ -57,6 +57,9 @@ function write(key: string, value: unknown): void {
 
 export const knownRooms = () => read<KnownRoom[]>(ROOMS, []);
 export function rememberRoom(room: KnownRoom): void {
+  // The owner's key is shown once. Opening a weaker link later must not lose it.
+  const known = knownRooms().find((r) => r.id === room.id);
+  if (known?.role === 'owner' && room.role !== 'owner') room = { ...room, key: known.key, role: 'owner' };
   write(ROOMS, [room, ...knownRooms().filter((r) => r.id !== room.id)].slice(0, 100));
 }
 export const forgetRoom = (id: string) => write(ROOMS, knownRooms().filter((r) => r.id !== id));

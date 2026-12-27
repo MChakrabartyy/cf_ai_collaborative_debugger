@@ -5,7 +5,7 @@ import { countRoomFor, slowDown } from './limits';
 import type { Seed } from './room';
 
 export async function createRoom(env: Env, caller: string, seed: Seed): Promise<CreatedRoom> {
-  await slowDown(env.CREATE_LIMIT, caller);
+  await slowDown(env, 'rooms', caller);
   await countRoomFor(env, caller);
   const id = randomId(10);
   return env.ROOMS.getByName(id).create(id, seed);

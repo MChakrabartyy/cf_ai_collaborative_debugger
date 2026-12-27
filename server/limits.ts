@@ -1,5 +1,6 @@
 import type { Env } from './env';
 import { Refusal, sha256 } from './http';
+import { network } from './network';
 
 /**
  * Daily totals, kept in the database so every server counts together. They sit
@@ -8,9 +9,11 @@ import { Refusal, sha256 } from './http';
  */
 export const PER_DAY = { rooms: 600, replays: 300, accounts: 200 };
 export const ROOMS_PER_VISITOR = 60;
+/** For one visitor. */
+export const PER_MINUTE = { requests: 240, rooms: 20 };
 
 /** Cloudflare sets this header itself. Visitors cannot fake it. */
-export const callerOf = (request: Request) => request.headers.get('CF-Connecting-IP') ?? 'local';
+export const callerOf = (request: Request) => network(request.headers.get('CF-Connecting-IP') ?? 'local');
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -44,11 +47,27 @@ export async function countRoomFor(env: Pick<Env, 'DB'>, caller: string): Promis
   await countToday(env, 'rooms');
 }
 
-export async function slowDown(limiter: RateLimit | undefined, caller: string): Promise<void> {
-  const allowed = await limiter?.limit({ key: caller });
-  if (allowed && !allowed.success) throw new Refusal(429, 'That is a lot of requests in one minute. Wait a moment.');
+/** How many counters share the work. Fixed, so what they store cannot grow with the number of visitors. */
+const COUNTERS = 32;
+/** Visitors this server already knows are over their limit, so that a flood does not keep the counters busy. */
+const refused = new Map<string, number>();
+
+/** Every request counts. A new room counts here and in the daily totals. */
+export async function slowDown(env: Pick<Env, 'LIMITS'>, what: keyof typeof PER_MINUTE, caller: string): Promise<void> {
+  const visitor = (await sha256(`${today()} ${caller}`)).slice(0, 24);
+  const key = `${what} ${visitor}`;
+  const minute = Math.floor(Date.now() / 60_000);
+  if (refused.get(key) !== minute) {
+    const counter = env.LIMITS.getByName(String(parseInt(visitor.slice(0, 6), 16) % COUNTERS));
+    if (await counter.allow(key, PER_MINUTE[what])) return;
+    if (refused.size > 5_000) refused.clear();
+    refused.set(key, minute);
+  }
+  throw new Refusal(429, 'That is a lot of requests in one minute. Wait a moment.');
 }
 
 /** Yesterday's counters are no use to anyone. */
-export const forgetOldCounts = (env: Pick<Env, 'DB'>) =>
-  env.DB.prepare('DELETE FROM daily WHERE day < ?').bind(today()).run();
+export async function forgetOldCounts(env: Pick<Env, 'DB' | 'LIMITS'>): Promise<void> {
+  await env.DB.prepare('DELETE FROM daily WHERE day < ?').bind(today()).run();
+  await Promise.all(Array.from({ length: COUNTERS }, (_, i) => env.LIMITS.getByName(String(i)).forget()));
+}

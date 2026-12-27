@@ -9,6 +9,7 @@ import { onError, readJson, Refusal } from './http';
 import { callerOf, forgetOldCounts, slowDown } from './limits';
 import { createRoom } from './rooms';
 
+export { LimitsObject } from './limits-object';
 export { RoomObject } from './room';
 export { ToolsObject } from './tools';
 
@@ -18,7 +19,7 @@ app.notFound((c) => c.json({ error: 'There is nothing at this address.' }, 404))
 
 // Before anything else, so a flood of bad keys never reaches a room or the database.
 app.use(async (c, next) => {
-  await slowDown(c.env.REQUEST_LIMIT, callerOf(c.req.raw));
+  await slowDown(c.env, 'requests', callerOf(c.req.raw));
   await next();
 });
 app.use('/api/*', async (c, next) => {
@@ -97,5 +98,5 @@ app.route('/api', accounts);
 
 export default {
   fetch: app.fetch,
-  scheduled: async (_, env) => void (await forgetOldCounts(env)),
+  scheduled: async (_, env) => forgetOldCounts(env),
 } satisfies ExportedHandler<Env>;

@@ -39,7 +39,7 @@ A room link looks like `/r/ID#k=KEY`. The key sits after the `#`, so browsers do
 
 ## What keeps it free
 
-There is no paid service and no AI key of ours anywhere. Requests are limited per visitor, new rooms, accounts and replays have a daily total, and every room has size limits. The numbers are in `server/limits.ts` and at the top of `server/room.ts`. Reaching a limit pauses that feature. It does not cost anything.
+There is no paid service and no AI key of ours anywhere. Requests are limited per visitor and counted in a Durable Object, new rooms, accounts and replays have a daily total, and every room has size limits. The numbers are in `server/limits.ts` and at the top of `server/room.ts`. Reaching a limit pauses that feature. It does not cost anything.
 
 ## Run it
 

@@ -7,6 +7,10 @@ const MAX_DEPTH = 3;
 const getter = (of: object, key: string) => Object.getOwnPropertyDescriptor(of, key)!.get!;
 const mapSize = getter(Map.prototype, 'size');
 const setSize = getter(Set.prototype, 'size');
+const sourceOf = getter(RegExp.prototype, 'source');
+const flagsOf = Object.entries({
+  d: 'hasIndices', g: 'global', i: 'ignoreCase', m: 'multiline', s: 'dotAll', u: 'unicode', v: 'unicodeSets', y: 'sticky',
+}).flatMap(([letter, key]) => (key in RegExp.prototype ? [[letter, getter(RegExp.prototype, key)] as const] : []));
 const typedLength = getter(Object.getPrototypeOf(Uint8Array.prototype), 'length');
 
 export function clip(text: string, length = MAX_VALUE_LENGTH): string {
@@ -65,7 +69,7 @@ function write(value: unknown, depth: number, parents: object[]): string {
   if (value instanceof Date) {
     return Number.isNaN(Date.prototype.getTime.call(value)) ? 'Invalid Date' : Date.prototype.toISOString.call(value);
   }
-  if (value instanceof RegExp) return RegExp.prototype.toString.call(value);
+  if (value instanceof RegExp) return `/${sourceOf.call(value)}/${flagsOf.map(([letter, on]) => (on.call(value) ? letter : '')).join('')}`;
   if (value instanceof Promise) return 'Promise';
 
   const inner = [...parents, value];

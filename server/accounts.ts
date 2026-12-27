@@ -135,7 +135,10 @@ accounts.put('/me/rooms/:id', async (c) => {
   }));
   await c.env.DB.prepare(
     `INSERT INTO user_rooms (user_id, room_id, key, role, title, language, opened_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT (user_id, room_id) DO UPDATE SET key = excluded.key, role = excluded.role, title = excluded.title,
+     ON CONFLICT (user_id, room_id) DO UPDATE SET
+       key = CASE WHEN user_rooms.role = 'owner' AND excluded.role <> 'owner' THEN user_rooms.key ELSE excluded.key END,
+       role = CASE WHEN user_rooms.role = 'owner' THEN 'owner' ELSE excluded.role END,
+       title = excluded.title,
        language = excluded.language, opened_at = excluded.opened_at`,
   )
     .bind(user.id, c.req.param('id'), room.key, room.role, room.title, room.language, Date.now())

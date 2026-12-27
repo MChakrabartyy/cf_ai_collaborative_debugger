@@ -164,6 +164,19 @@ except BaseException as e:
     expect(text).toBe('blocked');
   });
 
+  it('keeps the owner link when the owner opens a weaker one', async () => {
+    const page = await person('Ana');
+    const made = await room({ title: 'Kept', source: 'console.log(1)' });
+    for (const key of [made.ownerKey, made.watchKey]) {
+      const tab = await page.context().newPage();
+      await tab.goto(link(made, key));
+      await tab.locator('.cm-content').waitFor();
+    }
+    await page.goto(`${server.url}/rooms`);
+    expect(await page.getByRole('link', { name: 'Kept' }).getAttribute('href')).toContain(made.ownerKey);
+    await page.context().close();
+  });
+
   it('starts every Python run fresh', async () => {
     const page = await person('Ana');
     await page.goto(link(await room({ language: 'python', source: 'from decimal import getcontext, Decimal\nprint(Decimal(1) / Decimal(7))\ngetcontext().prec = 2' })));

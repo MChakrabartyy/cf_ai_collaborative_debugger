@@ -1,3 +1,4 @@
+import { network } from '../server/network';
 import { createServer, type Server } from 'node:http';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -200,6 +201,9 @@ describe('accounts', () => {
     const put = (origin?: string) => go('/api/me/rooms/abc', session, { method: 'PUT', body: JSON.stringify(room), headers: origin ? { Origin: origin } : {} });
     expect((await put('https://elsewhere.example')).status).toBe(403);
     expect((await put()).status).toBe(204);
+    await go('/api/me/rooms/abc', session, { method: 'PUT', body: JSON.stringify({ ...room, key: 'o'.repeat(22), role: 'owner' }) });
+    expect((await put()).status).toBe(204);
+    expect(await (await go('/api/me/rooms', session)).json()).toMatchObject([{ key: 'o'.repeat(22), role: 'owner' }]);
     expect(await (await go('/api/me/export', session)).json()).toMatchObject({ rooms: [{ id: 'abc', title: 'Mine' }] });
     expect((await go('/api/me/rooms')).status).toBe(401);
     expect((await go('/api/me', session, { method: 'DELETE' })).status).toBe(204);
@@ -247,6 +251,12 @@ describe('MCP', () => {
 });
 
 describe('protection', () => {
+  it('counts one IPv6 network as one visitor', () => {
+    expect(network('2001:db8:1:2:aaaa::1')).toBe(network('2001:0db8:1:2:bbbb:1:2:3'));
+    expect(network('2001:db8:1:3::1')).not.toBe(network('2001:db8:1:2::1'));
+    expect(network('2001:db8::1')).toBe('2001:db8:0:0');
+    expect([network('::1'), network('203.0.113.7')]).toEqual(['0:0:0:0', '203.0.113.7']);
+  });
   it('slows down one visitor who makes many rooms', async () => {
     const answers = await Promise.all(Array.from({ length: 30 }, () => api('/api/rooms', { body: {} })));
     const refused = answers.filter((a) => a.status === 429);
@@ -254,7 +264,10 @@ describe('protection', () => {
     expect(refused[0]!.data.error).toContain('Wait a moment');
   });
   it('slows down a flood of wrong keys before it reaches a room', async () => {
+    // The count starts again each minute, so stay inside one.
+    const left = 60_000 - (Date.now() % 60_000);
+    if (left < 10_000) await new Promise((r) => setTimeout(r, left));
     const answers = await Promise.all(Array.from({ length: 300 }, () => api('/api/rooms/abcdefghij', { key: 'guess' })));
-    expect(answers.some((a) => a.status === 429)).toBe(true);
+    expect(answers.filter((a) => a.status !== 429).length).toBeLessThanOrEqual(240);
   });
 });

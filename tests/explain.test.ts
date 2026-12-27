@@ -117,9 +117,11 @@ class M extends Map { get size() { hits++; return super.size; } }
 class S extends Set { get size() { hits++; return super.size; } }
 class U extends Uint8Array { get length() { hits++; return 9; } }
 class N { static get name() { hits++; return 'N'; } }
-const all = [new M(), new S([1]), new U(2), new N(), new DataView(new ArrayBuffer(1))];
+class R extends RegExp { get source() { hits++; return 'a'; } get flags() { hits++; return ''; } get global() { hits++; return true; } }
+const all = [new M(), new S([1]), new R('b', 'im'), new U(2), new N(), new DataView(new ArrayBuffer(1))];
 console.log(hits);`);
   expect(run.output).toEqual(['0']);
+  expect(run.steps.at(-1)!.values.all!.text).toContain('/b/im');
 });
 
 it('keeps the order of promises for arrows without braces', async () => {
