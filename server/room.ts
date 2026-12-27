@@ -7,7 +7,6 @@ import * as Y from 'yjs';
 import { z } from 'zod';
 import type { Change, CreatedRoom, LiveEvent, Note, Replay, Role, RoomView, RunSummary } from '../shared/api';
 import { MAX_SOURCE_LENGTH, MAX_STEPS, type Language, type Run } from '../shared/trace';
-import { askAssistant } from './assistant';
 import type { Env } from './env';
 import { countToday } from './limits';
 import { bearer, onError, randomId, readJson, Refusal } from './http';
@@ -22,7 +21,6 @@ const MAX_REPLAYS = 20;
 const KEEP_RUNS = 20;
 const MAX_DOC_BYTES = 1_500_000;
 const MESSAGES_PER_10_S = 600;
-const ASKS_PER_DAY = 40;
 const DAY = 86_400_000;
 export const KEEP_DAYS = 90;
 
@@ -61,7 +59,7 @@ const NoteBody = z.object({
   text: z.string().trim().min(1, 'Write something first.').max(2000),
   runId: z.string().nullable().default(null),
   step: z.number().int().nonnegative().nullable().default(null),
-  kind: z.enum(['person', 'tool']).default('person'),
+  kind: z.enum(['person', 'assistant', 'tool']).default('person'),
 });
 const ChangeBody = z.object({
   by: name,
@@ -244,24 +242,6 @@ export class RoomObject extends DurableObject<Env> {
     app.get('/runs/:run', (c) => {
       c.header('Content-Type', 'application/json');
       return c.body(this.runText(c.req.param('run')));
-    });
-
-    app.post('/runs/:run/explain', async (c) => {
-      can(c.get('role'), 'edit');
-      const run = this.run(c.req.param('run'));
-      if (run.steps.length === 0) throw new Refusal(400, 'This run has no steps to explain.');
-      const body = await readJson(c.req.raw, z.object({
-        step: z.number().int().min(0).max(run.steps.length - 1),
-        question: z.string().trim().max(500).default(''),
-      }));
-      if (!this.env.AI) throw new Refusal(503, 'The assistant is not switched on here. The built-in checks still work.');
-      this.countAsk();
-      await countToday(this.env, 'asks');
-      const reply = await askAssistant(this.env, run, body.step, body.question);
-      const note = this.addNote({ runId: run.id, step: reply.step, author: 'Assistant', kind: 'assistant', text: reply.text });
-      const fits = reply.fix && this.source().split(reply.fix.find).length === 2;
-      const change = fits ? this.addChange('Assistant', reply.text, reply.fix!.find, reply.fix!.replace) : null;
-      return c.json({ note, change }, 201);
     });
 
     app.post('/runs/:run/replay', async (c) => {
@@ -549,14 +529,6 @@ export class RoomObject extends DurableObject<Env> {
     this.sql.exec('DELETE FROM changes WHERE id NOT IN (SELECT id FROM changes ORDER BY created_at DESC LIMIT 100)');
     this.send({ type: 'change', change });
     return change;
-  }
-
-  private countAsk(): void {
-    const today = new Date().toISOString().slice(0, 10);
-    const [day, count] = (this.get('asks') ?? '').split(' ');
-    const used = day === today ? Number(count) : 0;
-    if (used >= ASKS_PER_DAY) throw new Refusal(429, `This room has asked the assistant ${ASKS_PER_DAY} times today. Try again tomorrow.`);
-    this.set('asks', `${today} ${used + 1}`);
   }
 
   private view(role: Role): RoomView {

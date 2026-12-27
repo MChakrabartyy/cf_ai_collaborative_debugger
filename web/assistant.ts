@@ -1,15 +1,14 @@
+import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
-import { check } from '../shared/checks';
 import { endingText } from '../shared/api';
+import { check } from '../shared/checks';
 import type { Run } from '../shared/trace';
-import { Refusal } from './http';
+import { MODEL } from './sample';
 
-/** The part of Workers AI that we use, so tests can stand in for it. */
-export interface Models {
-  AI?: { run(model: string, input: unknown): Promise<unknown> };
-}
-
-export const MODEL = '@cf/google/gemma-4-26b-a4b-it';
+/**
+ * Asks Claude about a run, on the visitor's own API key. The browser talks to
+ * Anthropic directly, so the key never reaches our server and we never pay.
+ */
 
 const Answer = z.object({
   answer: z.string().min(1).max(1500),
@@ -41,9 +40,10 @@ const SCHEMA = {
     replace: { type: 'string' },
   },
   required: ['answer', 'step'],
+  additionalProperties: false,
 };
 
-/** Describes the run around one step. Kept short, since the free daily allowance is counted in words. */
+/** Describes the run around one step. Kept short, since the visitor pays for every word. */
 export function describeRun(run: Run, at: number): string {
   const findings = check(run).slice(0, 5);
   const near = new Set<number>([0, run.steps.length - 1]);
@@ -71,41 +71,50 @@ export function describeRun(run: Run, at: number): string {
   ].join('\n');
 }
 
-export async function askAssistant(env: Models, run: Run, at: number, question: string): Promise<Reply> {
-  if (!env.AI) throw new Refusal(503, 'The assistant is not switched on here. The built-in checks still work.');
-  let output: unknown;
+export async function askClaude(key: string, run: Run, at: number, question: string, fetch?: typeof globalThis.fetch): Promise<Reply> {
+  const client = new Anthropic({ apiKey: key, baseURL: 'https://api.anthropic.com', dangerouslyAllowBrowser: true, timeout: 90_000, maxRetries: 1, ...(fetch ? { fetch } : {}) });
+  let message: Anthropic.Beta.BetaMessage;
   try {
-    output = await env.AI.run(MODEL, {
+    message = await client.beta.messages.create({
+      model: MODEL,
+      max_tokens: 16_000,
+      system: RULES,
       messages: [
-        { role: 'system', content: RULES },
         { role: 'user', content: `${describeRun(run, at)}\n\nThe person is looking at step ${at + 1}. ${question ? `They ask: ${question}` : 'They ask what went wrong.'}` },
       ],
-      response_format: { type: 'json_schema', json_schema: SCHEMA },
-      max_tokens: 900,
-      temperature: 0.2,
+      output_config: { effort: 'medium', format: { type: 'json_schema', schema: SCHEMA } },
+      // If a safety check declines the request, a second model gets to answer it.
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
     });
   } catch (error) {
-    console.error(error);
-    const spent = /neuron|allocation|4006|429/i.test(String(error));
-    throw new Refusal(503, spent
-      ? 'The assistant has used up its free answers for today. The built-in checks still work.'
-      : 'The assistant did not answer. Try again in a moment.');
+    throw new Error(explain(error));
   }
-
-  const parsed = Answer.safeParse(readOutput(output));
-  if (!parsed.success) throw new Refusal(502, 'The assistant gave an answer we could not read. Try again.');
+  if (message.stop_reason === 'refusal') throw new Error('Claude declined to answer this one.');
+  const parsed = Answer.safeParse(readJson(message));
+  if (!parsed.success) throw new Error('Claude gave an answer we could not read. Try again.');
   const { answer, step, find, replace } = parsed.data;
   const real = step >= 1 && step <= run.steps.length;
   const usable = find && replace !== undefined && find !== replace && run.source.split(find).length === 2;
   return { text: answer, step: real ? step - 1 : at, fix: usable ? { find, replace } : null };
 }
 
-function readOutput(output: unknown): unknown {
-  const o = output as { response?: unknown; choices?: { message?: { content?: unknown } }[] };
-  const content = o?.choices?.[0]?.message?.content ?? o?.response;
-  if (typeof content !== 'string') return content;
+function explain(error: unknown): string {
+  if (error instanceof Anthropic.AuthenticationError) return 'Anthropic did not accept this key. Check that you copied all of it.';
+  if (error instanceof Anthropic.PermissionDeniedError) return 'This key is not allowed to use Claude Opus. Check its settings in the Claude Console.';
+  if (error instanceof Anthropic.RateLimitError) return 'Your key has reached its rate limit. Wait a minute and ask again.';
+  if (error instanceof Anthropic.APIConnectionError) return 'We could not reach Anthropic. Check your connection and try again.';
+  if (error instanceof Anthropic.BadRequestError) {
+    // An empty balance arrives as a bad request, and only its text says so.
+    return /credit balance/i.test(error.message) ? 'Your Anthropic account has no credit left.' : 'Anthropic could not use this request. Try another step or question.';
+  }
+  return 'Claude did not answer. Try again in a moment.';
+}
+
+function readJson(message: Anthropic.Beta.BetaMessage): unknown {
+  const text = message.content.map((block) => (block.type === 'text' ? block.text : '')).join('');
   try {
-    return JSON.parse(content.replace(/^```(?:json)?\s*|\s*```$/g, ''));
+    return JSON.parse(text);
   } catch {
     return null;
   }

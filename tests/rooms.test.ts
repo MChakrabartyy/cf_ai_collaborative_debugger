@@ -177,7 +177,7 @@ describe('runs, notes, changes and replays', () => {
     expect((await send({ by: 'A', output: ['x'.repeat(2_000_000)] })).status).toBe(413);
     const note = await api(`/api/rooms/${room.id}/notes`, { key: room.editKey, body: { by: 'A', text: ' ' } });
     expect(note.data.error).toContain('Write something first.');
-    const ask = await api(`/api/rooms/${room.id}/runs/latest/explain`, { key: room.editKey, body: { step: 0 } });
+    const ask = await api(`/api/rooms/${room.id}/runs/latest`, { key: room.editKey });
     expect(ask.data.error).toBe('Nothing has been run in this room yet.');
   });
 });

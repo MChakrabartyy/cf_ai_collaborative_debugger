@@ -6,11 +6,11 @@ import { MAX_SOURCE_LENGTH } from '../shared/trace';
 import { accounts } from './accounts';
 import type { Env } from './env';
 import { onError, readJson, Refusal } from './http';
-import { mcp } from './mcp';
 import { callerOf, forgetOldCounts, slowDown } from './limits';
 import { createRoom } from './rooms';
 
 export { RoomObject } from './room';
+export { ToolsObject } from './tools';
 
 const app = new Hono<{ Bindings: Env }>();
 app.onError(onError);
@@ -48,7 +48,6 @@ app.post('/api/rooms', async (c) => {
 
 const toRoom = async (c: { env: Env; req: { raw: Request; param(name: 'id'): string } }) => {
   if (!/^\w{10}$/.test(c.req.param('id'))) throw new Refusal(404, 'This link does not open a room. It may have been reset, or the room was deleted.');
-  if (new URL(c.req.raw.url).pathname.endsWith('/explain')) await slowDown(c.env.ASK_LIMIT, callerOf(c.req.raw));
   const response = await c.env.ROOMS.getByName(c.req.param('id')).fetch(c.req.raw);
   // Copied so that the shared headers above can be added to it.
   return response.status === 101 ? response : new Response(response.body, response);
@@ -89,10 +88,11 @@ app.get('/api/health', async (c) => {
     timed(() => c.env.ROOMS.getByName('health').ping()),
   ]);
   const ok = database.ok && rooms.ok;
-  return c.json({ ok, database, rooms, assistant: { on: !!c.env.AI }, checkedAt: Date.now() }, ok ? 200 : 503);
+  return c.json({ ok, database, rooms, checkedAt: Date.now() }, ok ? 200 : 503);
 });
 
-app.all('/mcp', (c) => mcp(c.req.raw, c.env, c.executionCtx as ExecutionContext));
+// One helper per visitor, so a busy one does not hold up the others.
+app.all('/mcp', (c) => c.env.TOOLS.getByName(callerOf(c.req.raw)).fetch(c.req.raw));
 app.route('/api', accounts);
 
 export default {

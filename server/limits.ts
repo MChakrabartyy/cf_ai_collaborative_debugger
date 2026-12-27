@@ -6,7 +6,7 @@ import { Refusal, sha256 } from './http';
  * well under Cloudflare's free allowance: a flood pauses one feature until
  * midnight UTC, and never costs anything.
  */
-export const PER_DAY = { rooms: 600, replays: 300, asks: 200, accounts: 200 };
+export const PER_DAY = { rooms: 600, replays: 300, accounts: 200 };
 export const ROOMS_PER_VISITOR = 60;
 
 /** Cloudflare sets this header itself. Visitors cannot fake it. */
@@ -31,7 +31,6 @@ export async function countToday(env: Pick<Env, 'DB'>, what: keyof typeof PER_DA
   throw new Refusal(429, {
     rooms: 'CollabCode has made all the new rooms it can today. Rooms that exist still work.',
     replays: 'CollabCode has saved all the replays it can today. Try again tomorrow.',
-    asks: 'The assistant has used up its free answers for today. The built-in checks still work.',
     accounts: 'No more accounts can be made today. Rooms work without one.',
   }[what]);
 }

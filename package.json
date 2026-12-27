@@ -9,21 +9,26 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "npm run db:local && vite build && wrangler dev",
-    "build": "npm run typecheck && vite build",
+    "dev": "npm run db:local && npm run bundle && wrangler dev",
+    "bundle": "vite build && vite build --mode runner",
+    "build": "npm run typecheck && npm run bundle",
     "typecheck": "tsc -p tsconfig.json && tsc -p server/tsconfig.json",
     "test": "vitest run",
     "db:local": "wrangler d1 migrations apply collabcode --local",
-    "db:remote": "wrangler d1 migrations apply collabcode --remote --env production",
-    "deploy": "npm run build && wrangler deploy --env production"
+    "db:remote": "wrangler d1 migrations apply collabcode --remote",
+    "deploy": "npm run build && wrangler deploy",
+    "measure": "esbuild scripts/measure.ts --bundle --platform=node --format=esm --packages=external --outfile=node_modules/.cache/measure.mjs --log-level=error && node node_modules/.cache/measure.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-javascript": "^6.2.5",
     "@codemirror/lang-python": "^6.2.1",
     "@codemirror/language": "^6.13.1",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.5",
+    "@fontsource-variable/familjen-grotesk": "^6.0.0",
+    "@fontsource/dm-mono": "^6.0.0",
     "@lezer/highlight": "^1.2.5",
     "@modelcontextprotocol/server": "^2.6.0",
     "acorn": "^8.19.2",
@@ -46,6 +51,7 @@
     "@types/react-dom": "^19.0.0",
     "@types/ws": "^8.0.0",
     "@vitejs/plugin-react": "^6.4.0",
+    "playwright": "^1.66.1",
     "pyodide": "^314.0.8",
     "typescript": "^7.1.2",
     "vite": "^8.4.5",

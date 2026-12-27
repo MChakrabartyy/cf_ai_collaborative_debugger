@@ -1,0 +1,225 @@
+import { chromium, type Browser, type Page } from 'playwright';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { CreatedRoom } from '../shared/api';
+import { practiceBySlug } from '../shared/practice';
+import { startServer } from './server';
+
+/** The built site in a real browser. Run `npm run bundle` first. */
+let server: Awaited<ReturnType<typeof startServer>>;
+let browser: Browser;
+const problems: string[] = [];
+beforeAll(async () => {
+  server = await startServer(8796);
+  // Set CHROMIUM_PATH to use a browser that is already installed.
+  const executablePath = process.env.CHROMIUM_PATH;
+  browser = await chromium.launch(executablePath ? { executablePath } : {});
+}, 90_000);
+afterAll(async () => {
+  await browser?.close();
+  server?.stop();
+});
+
+async function person(name: string, width = 1300): Promise<Page> {
+  const context = await browser.newContext({ viewport: { width, height: 850 } });
+  await context.addInitScript((n) => {
+    if (window === top) localStorage.setItem('collabcode.name', JSON.stringify(n));
+  }, name);
+  const page = await context.newPage();
+  page.setDefaultTimeout(12_000);
+  page.on('pageerror', (e) => problems.push(e.message));
+  return page;
+}
+async function room(body: object): Promise<CreatedRoom> {
+  const r = await fetch(`${server.url}/api/rooms`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  return r.json() as Promise<CreatedRoom>;
+}
+const link = (r: CreatedRoom, key = r.editKey) => `${server.url}/r/${r.id}#k=${key}`;
+const run = async (page: Page) => {
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await page.getByRole('button', { name: 'Run', exact: true }).waitFor();
+};
+/** Runs code and gives back everything it printed. */
+async function printed(source: string, language = 'javascript') {
+  const page = await person('Ana');
+  await page.goto(link(await room({ source, language })));
+  await run(page);
+  await page.locator('.cell').first().waitFor({ timeout: 40_000 });
+  await page.getByRole('slider').press('End');
+  const text = await page.locator('.output').innerText();
+  const ending = await page.locator('.tape-head').innerText();
+  await page.context().close();
+  return { text, ending };
+}
+
+describe('the site in a browser', { timeout: 60_000 }, () => {
+  it('takes two people from a bug to its fix', async () => {
+    const made = await room({ practice: 'cart-total' });
+    const ana = await person('Ana');
+    const theo = await person('Theo', 390);
+    await ana.goto(link(made));
+    await theo.goto(link(made));
+    await run(ana);
+    await theo.getByText('sum was the number 12 and became the text "1228"', { exact: false }).first().waitFor();
+
+    const colours = await ana.locator('.people .who').evaluateAll((dots) => dots.map((d) => (d as HTMLElement).style.background));
+    expect(new Set(colours).size).toBe(2);
+    await theo.locator('.cell').nth(5).click();
+    await ana.getByRole('button', { name: 'Theo' }).click();
+    await ana.getByText('Step 6 of 10').waitFor();
+    await ana.getByLabel('Note on step 6').fill('The mug has a text price');
+    await ana.getByRole('button', { name: 'Add note' }).click();
+    await theo.getByText('The mug has a text price').waitFor();
+
+    const change = { by: 'Claude', why: 'Make the price a number', find: 'price: "28"', replace: 'price: 28', kind: 'tool' };
+    await fetch(`${server.url}/api/rooms/${made.id}/changes`, { method: 'POST', headers: { Authorization: `Bearer ${made.editKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(change) });
+    await theo.getByRole('button', { name: 'Accept' }).click();
+    await expect.poll(() => ana.locator('.cm-content').innerText()).toContain('price: 28 }');
+    await run(ana);
+    await theo.getByText('That is right.').waitFor();
+    await ana.getByText('First differs from run 1 at step 1').waitFor();
+  });
+
+  it('keeps typing through a lost connection', async () => {
+    const made = await room({ source: 'let a = 1;' });
+    const ana = await person('Ana');
+    const theo = await person('Theo');
+    await ana.goto(link(made));
+    await theo.goto(link(made));
+    await theo.locator('.cm-content').waitFor();
+    await ana.locator('.cm-content').click();
+    await ana.context().setOffline(true);
+    await ana.keyboard.press('Control+End');
+    await ana.keyboard.type('\nlet b = 2;');
+    await theo.locator('.cm-content').click();
+    await theo.keyboard.press('Control+Home');
+    await theo.keyboard.type('// hello\n');
+    await ana.context().setOffline(false);
+    for (const page of [ana, theo]) {
+      // Other people's cursors carry their names, so read the lines without them.
+      const code = () => page.locator('.cm-line').evaluateAll((lines) => lines.map((l) => {
+        const copy = l.cloneNode(true) as HTMLElement;
+        copy.querySelectorAll('.cm-ySelectionCaret').forEach((c) => c.remove());
+        return copy.textContent;
+      }).join('\n'));
+      await expect.poll(code, { timeout: 20_000 }).toBe('// hello\nlet a = 1;\nlet b = 2;');
+    }
+  });
+
+  it('does not let a watcher type or run', async () => {
+    const made = await room({ source: 'let a = 1;' });
+    const page = await person('Ana');
+    await page.goto(link(made, made.watchKey));
+    await page.getByText('JavaScript, watch only').waitFor();
+    expect(await page.getByRole('button', { name: 'Run', exact: true }).count()).toBe(0);
+    expect(await page.locator('.cm-content').getAttribute('contenteditable')).toBe('false');
+  });
+
+  it('gives running code no network, storage or page', async () => {
+    const { text } = await printed(`
+const tries = {
+  fetch: () => fetch("${server.url}/api/health"),
+  socket: () => new Promise((ok, no) => { const s = new WebSocket("${server.url.replace('http', 'ws')}/x"); s.onopen = ok; s.onerror = () => no(1); }),
+  script: async () => importScripts("${server.url}/runner/worker.js"),
+  storage: async () => localStorage.length,
+  database: () => new Promise((ok, no) => { const r = indexedDB.open("x"); r.onsuccess = ok; r.onerror = no; }),
+  page: async () => document.title,
+  parent: async () => parent.location.href,
+};
+for (const name in tries) {
+  let got = "blocked";
+  try { await tries[name](); got = "OPEN"; } catch (e) {}
+  console.log(name, got);
+}`);
+    expect(text.split('\n')).toEqual(['fetch', 'socket', 'script', 'storage', 'database', 'page', 'parent'].map((n) => `${n} blocked`));
+  });
+
+  it('gives Python no network either', async () => {
+    const { text } = await printed(`
+import js
+from pyodide.ffi import to_js
+try:
+    x = js.XMLHttpRequest.new()
+    x.open("GET", "${server.url}/api/health", False)
+    x.send()
+    print("OPEN")
+except BaseException as e:
+    print("blocked")`, 'python');
+    expect(text).toBe('blocked');
+  });
+
+  it('stops a loop that never ends and can run again', async () => {
+    const { ending } = await printed('let i = 0;\nwhile (true) i++;');
+    expect(ending).toMatch(/Stopped after/);
+    const page = await person('Ana');
+    await page.goto(link(await room({ language: 'python', source: 'x = 1\nwhile True:\n    pass' })));
+    await run(page);
+    await page.getByText(/Stopped after/).first().waitFor({ timeout: 40_000 });
+    await page.locator('.cm-content').click();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.type('print("back")');
+    await run(page);
+    await page.locator('option', { hasText: 'Run 2' }).waitFor({ state: 'attached', timeout: 40_000 });
+    await page.getByRole('slider').press('End').catch(() => {});
+    await expect.poll(() => page.locator('.output').innerText()).toBe('back');
+  });
+
+  it('runs the Python practice bugs like the answer says', async () => {
+    const bug = practiceBySlug('shared-basket')!;
+    const { text } = await printed(bug.fixed, 'python');
+    expect(text).toBe(bug.expected.join('\n'));
+  });
+
+  it('shares a replay without giving away the room', async () => {
+    const page = await person('Ana');
+    await page.goto(link(await room({ practice: 'cart-total' })));
+    await run(page);
+    await page.locator('.cell').first().waitFor();
+    await page.getByRole('button', { name: 'Share' }).click();
+    await page.getByRole('button', { name: 'Make a replay of run 1' }).click();
+    const address = await page.getByLabel(/^Replay link/).inputValue();
+    const guest = await person('Guest', 390);
+    await guest.goto(`${address}#step=6`);
+    await guest.getByText('Step 6 of 10').waitFor();
+    expect(await guest.content()).not.toContain('#k=');
+    await guest.keyboard.press('ArrowRight');
+    await guest.getByText('Step 7 of 10').waitFor();
+  });
+
+  it('asks Claude with the visitor\'s own key, which never reaches our server or storage', async () => {
+    const page = await person('Ana');
+    const toUs: string[] = [];
+    let toClaude = '';
+    page.on('request', (r) => r.url().startsWith(server.url) && toUs.push(r.url() + JSON.stringify(r.headers()) + (r.postData() ?? '')));
+    // Stands in for Anthropic, which no test should call.
+    await page.route('https://api.anthropic.com/**', (route) => {
+      const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      toClaude = route.request().headers()['authorization'] ?? '';
+      const text = JSON.stringify({ answer: 'Step 6 joined a number and text.', step: 6, find: 'price: "28"', replace: 'price: 28' });
+      return route.fulfill({ headers, json: { id: 'm', type: 'message', role: 'assistant', model: 'claude-opus-5-6', stop_reason: 'end_turn', content: [{ type: 'text', text }], usage: { input_tokens: 1, output_tokens: 1 } } });
+    });
+    await page.goto(link(await room({ practice: 'cart-total' })));
+    await run(page);
+    await page.getByRole('button', { name: 'Ask Claude' }).click();
+    await page.getByText('Sample answer').waitFor();
+    await page.getByLabel('Your Anthropic API key').fill('sk-ant-only-a-test');
+    await page.getByRole('button', { name: 'Ask', exact: true }).click();
+    await page.getByRole('button', { name: 'Accept' }).waitFor();
+    await page.getByText('Step 6 of 10').waitFor();
+    expect(toClaude).toBe('Bearer sk-ant-only-a-test');
+    expect(toUs.join()).not.toContain('sk-ant');
+    expect(JSON.stringify(await page.context().storageState())).not.toContain('sk-ant');
+  });
+
+  it('opens every page on a phone and a laptop without errors or sideways scrolling', async () => {
+    for (const width of [360, 1300]) {
+      const page = await person('Ana', width);
+      for (const path of ['/', '/new', '/practice', '/rooms', '/docs', '/limits', '/privacy', '/status', '/account', '/nowhere', '/r/aaaaaaaaaa#k=wrong', '/replay/none']) {
+        await page.goto(server.url + path);
+        await page.locator('h1').waitFor();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth), `${path} at ${width}`).toBeLessThanOrEqual(width);
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+});
