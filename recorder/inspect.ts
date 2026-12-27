@@ -3,6 +3,12 @@ import { MAX_VALUE_LENGTH, type RecordedValue, type ValueKind } from '../shared/
 const MAX_ITEMS = 50;
 const MAX_DEPTH = 3;
 
+// The built-in getters, since a subclass can have its own.
+const getter = (of: object, key: string) => Object.getOwnPropertyDescriptor(of, key)!.get!;
+const mapSize = getter(Map.prototype, 'size');
+const setSize = getter(Set.prototype, 'size');
+const typedLength = getter(Object.getPrototypeOf(Uint8Array.prototype), 'length');
+
 export function clip(text: string, length = MAX_VALUE_LENGTH): string {
   return text.length <= length ? text : `${text.slice(0, length - 1)}…`;
 }
@@ -67,26 +73,29 @@ function write(value: unknown, depth: number, parents: object[]): string {
 
   if (Array.isArray(value) || ArrayBuffer.isView(value)) {
     const list = value as unknown as ArrayLike<unknown>;
-    if (depth >= MAX_DEPTH) return `[${list.length} items]`;
+    const length: number = Array.isArray(value) ? value.length : value instanceof DataView ? 0 : typedLength.call(value);
+    if (depth >= MAX_DEPTH) return `[${length} items]`;
     const parts: string[] = [];
-    for (let i = 0; i < Math.min(list.length ?? 0, MAX_ITEMS); i++) {
+    for (let i = 0; i < Math.min(length, MAX_ITEMS); i++) {
       parts.push(i in list ? slot(value, i, next) : 'empty');
     }
-    return wrap('[', parts, (list.length ?? 0) - MAX_ITEMS, ']');
+    return wrap('[', parts, length - MAX_ITEMS, ']');
   }
   if (value instanceof Map) {
-    if (depth >= MAX_DEPTH) return `Map(${value.size})`;
+    const size: number = mapSize.call(value);
+    if (depth >= MAX_DEPTH) return `Map(${size})`;
     const parts = take(Map.prototype.entries.call(value)).map(([k, v]) => `${next(k)} => ${next(v)}`);
-    return wrap(`Map(${value.size}) {`, parts, value.size - MAX_ITEMS, '}');
+    return wrap(`Map(${size}) {`, parts, size - MAX_ITEMS, '}');
   }
   if (value instanceof Set) {
-    if (depth >= MAX_DEPTH) return `Set(${value.size})`;
-    return wrap(`Set(${value.size}) {`, take(Set.prototype.values.call(value)).map(next), value.size - MAX_ITEMS, '}');
+    const size: number = setSize.call(value);
+    if (depth >= MAX_DEPTH) return `Set(${size})`;
+    return wrap(`Set(${size}) {`, take(Set.prototype.values.call(value)).map(next), size - MAX_ITEMS, '}');
   }
 
   const proto = Object.getPrototypeOf(value);
   const maker = proto && Object.getOwnPropertyDescriptor(proto, 'constructor')?.value;
-  const type = typeof maker === 'function' && maker !== Object ? `${maker.name} ` : '';
+  const type = typeof maker === 'function' && maker !== Object ? `${plain(maker, 'name')} ` : '';
   if (depth >= MAX_DEPTH) return `${type}{…}`;
   const keys = Object.keys(value);
   const parts = keys.slice(0, MAX_ITEMS).map((key) => {

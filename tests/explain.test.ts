@@ -111,6 +111,40 @@ const all = [new M([[1, 2]]), new D(0), new E('no'), new TypeError('bad'), /a/g]
   expect(run.steps.at(-1)!.values.all!.text).toBe('[Map(1) { 1 => 2 }, 1970-01-01T00:00:00.000Z, [getter]: no, TypeError: bad, /a/g]');
 });
 
+it('does not run a size, length or name that the program made itself', async () => {
+  const run = await recordJavaScript(`let hits = 0;
+class M extends Map { get size() { hits++; return super.size; } }
+class S extends Set { get size() { hits++; return super.size; } }
+class U extends Uint8Array { get length() { hits++; return 9; } }
+class N { static get name() { hits++; return 'N'; } }
+const all = [new M(), new S([1]), new U(2), new N(), new DataView(new ArrayBuffer(1))];
+console.log(hits);`);
+  expect(run.output).toEqual(['0']);
+});
+
+it('keeps the order of promises for arrows without braces', async () => {
+  const run = await recordJavaScript(`const f = async () => 1;
+const g = async () => { return 2; };
+f().then(() => console.log('f'));
+g().then(() => console.log('g'));
+Promise.resolve().then(() => console.log('other'));`);
+  expect(run.output).toEqual(['f', 'g', 'other']);
+});
+
+it('reads every shape of arrow without braces', async () => {
+  const run = await recordJavaScript(`const a = () => ({ x: 1 });
+const b = (n) => /* => */ (n, n + 1) // => done
+const c = (x) => (y) => x + y;
+const d = async (n) => await n;
+const e = () =>
+  5;
+const o = { v: 7, get() { return [1].map((k) => k + this.v); } };
+function args() { return (() => arguments[0])(); }
+console.log(a().x, b(1), c(1)(2), await d(4), e(), o.get()[0], args(6), [1, 2].map((q) => q * 2, null));`);
+  expect(run.ending).toEqual({ kind: 'finished' });
+  expect(run.output).toEqual(['1 2 3 4 5 8 6 [2, 4]']);
+});
+
 it('tells equal lists from the same list', async () => {
   const code = (b: string) => `const a = [1], b = ${b};\nfunction change(x) { x.push(2); if (b !== a) b.push(2); }\nchange(a);`;
   const rules = async (b: string) => check(await recordJavaScript(code(b))).map((f) => f.rule);

@@ -1,4 +1,4 @@
-import { parse } from 'acorn';
+import { parse, type Comment } from 'acorn';
 
 /**
  * Rewrites JavaScript so that it reports each step as it runs. The rewrite only
@@ -45,7 +45,9 @@ const FUNCTIONS = new Set([
 ]);
 
 export function instrument(source: string): string {
+  const comments: Comment[] = [];
   const program: Node = parse(source, {
+    onComment: comments,
     ecmaVersion: 'latest',
     sourceType: 'module',
     locations: true,
@@ -151,13 +153,14 @@ export function instrument(source: string): string {
       statements(node.body.body, inner);
       put(node.body.end - 1, close);
     } else {
-      // An object literal body has its own parentheses outside the node, so the
-      // arrow keeps an expression body and runs it through a helper function.
-      const tick = node.async ? 'await ' : '';
-      const kind = node.async ? 'async ' : '';
-      put(node.body.start, `(${tick}(${kind}()=>{${open}return `);
-      passThrough(node.body, inner, 'return');
-      put(node.body.end, `${close}})())`);
+      // The body becomes a block. It starts right after the arrow, because an
+      // object literal has parentheses that are not part of its own node.
+      let arrow = source.lastIndexOf('=>', node.body.start);
+      while (comments.some((c) => c.start <= arrow && arrow < c.end)) arrow = source.lastIndexOf('=>', arrow - 1);
+      const line = lineOf(node.body);
+      put(arrow + 2, `{${open}return __f.v(${line},(__f.l=${line},(`);
+      visit(node.body, inner);
+      put(node.end, `)),${seen(inner)},'return');${close}}`);
     }
   }
 
