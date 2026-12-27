@@ -35,7 +35,7 @@ const colours = HighlightStyle.define([
   { tag: [tags.number, tags.bool, tags.null], color: '#7a1fa2' },
 ]);
 
-const languages = { javascript: () => javascript(), python: () => python() };
+const languages = { javascript: () => javascript({ typescript: true }), python: () => python() };
 const language = new Compartment();
 const indents = { javascript: '  ', python: '    ' };
 const languageSetup = (name: Language) => [languages[name](), indentUnit.of(indents[name])];

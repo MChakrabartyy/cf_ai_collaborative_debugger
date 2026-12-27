@@ -79,6 +79,23 @@ describe('the site in a browser', { timeout: 60_000 }, () => {
     await ana.getByText('First differs from run 1 at step 1').waitFor();
   });
 
+  it('shows the life of a variable, who called the function, and shared lists', async () => {
+    const page = await person('Ana');
+    await page.goto(link(await room({ language: 'javascript', source: 'function up(list: number[]) {\n  let sum = 0;\n  for (const n of list) sum += n;\n  return sum;\n}\nconst mine = [1, 2];\nup(mine);' })));
+    await run(page);
+    await page.locator('.cell', { hasText: 'return' }).click();
+    const values = page.locator('.values');
+    await values.getByRole('button', { name: 'sum', exact: true }).click();
+    const life = page.getByRole('list', { name: 'Every value of sum' });
+    await expect.poll(() => life.getByRole('button').allInnerTexts()).toEqual([expect.stringMatching(/0$/), expect.stringMatching(/1$/), expect.stringMatching(/3$/)]);
+    expect(await values.innerText()).toContain('Same list as mine');
+    await page.getByText('Called from the main program, line 7').click();
+    expect(await page.getByRole('region', { name: 'Call stack' }).innerText()).toContain('[1, 2]');
+    await life.getByRole('button').first().click();
+    await expect.poll(() => values.locator('h2').innerText()).toBe('sum is 0');
+    await page.context().close();
+  });
+
   it('keeps typing through a lost connection', async () => {
     const made = await room({ source: 'let a = 1;' });
     const ana = await person('Ana');

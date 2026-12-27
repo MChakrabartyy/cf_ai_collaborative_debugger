@@ -1,5 +1,6 @@
 """Records a Python program step by step. Runs inside Pyodide, in the browser."""
 
+import ast
 import builtins
 import json
 import reprlib
@@ -57,6 +58,20 @@ def shown(value, length):
     return {"kind": kind_of(value), "text": clip(text, length)}
 
 
+def quiet_lines(source):
+    """Lines that only define or import something, which are not worth a step."""
+    quiet, busy = set(), set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            quiet.add(node.lineno)
+            quiet.update(d.lineno for d in node.decorator_list)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            quiet.add(node.lineno)
+        elif isinstance(node, ast.stmt):
+            busy.add(node.lineno)
+    return quiet - busy
+
+
 class Printer:
     """Stands in for sys.stdout and keeps one entry per printed line."""
 
@@ -89,6 +104,9 @@ class Recorder:
         self.max_text = max_text
         self.deadline = time.monotonic() + max_ms / 1000
         self.steps = []
+        self.calls = {}
+        self.refs = {}
+        self.quiet = set()
         self.size = 0
         self.stopped = None
         self.frames = {}
@@ -110,8 +128,29 @@ class Recorder:
         if self.size > self.max_bytes:
             self.stop("size")
 
+    def shown(self, value):
+        seen = shown(value, self.max_text)
+        # Values that cannot change are left out: sharing one never surprises anybody.
+        if seen["kind"] in ("list", "object") and not isinstance(value, (tuple, frozenset, range)):
+            seen["ref"] = self.refs.setdefault(id(value), len(self.refs) + 1)
+        return seen
+
+    def list_call(self, state):
+        while state is not None and state["id"] not in self.calls:
+            caller = state["caller"]
+            self.calls[state["id"]] = {
+                "fn": state["fn"],
+                "caller": caller["id"] if caller else None,
+                "line": state["called_at"],
+            }
+            self.grow(60 + len(state["fn"] or ""))
+            state = caller
+
     def step(self, frame, state, result=None):
         self.check()
+        if result is None and state["line"] in self.quiet and state["printed"] == len(self.printer.lines):
+            return
+        self.list_call(state)
         if len(self.steps) >= self.max_steps:
             self.stop("steps")
         at_top = state["depth"] == 0
@@ -125,16 +164,16 @@ class Recorder:
         for name, value in names.items():
             if name.startswith(("__", ".")) or isinstance(value, type(sys)):
                 continue
-            seen = shown(value, self.max_text)
+            seen = self.shown(value)
             if seen["kind"] == "function":
                 continue
             values[name] = seen
-            size += len(name) + len(seen["text"]) + 32
+            size += len(name) + len(seen["text"]) + 42
         self.grow(size)
         step = {
             "line": state["line"],
             "event": "line",
-            "fn": None if at_top else frame.f_code.co_name.strip("<>"),
+            "fn": state["fn"],
             "frame": state["id"],
             "depth": state["depth"],
             "values": values,
@@ -155,7 +194,17 @@ class Recorder:
             while caller is not None and caller not in self.frames:
                 caller = caller.f_back
             depth = self.frames[caller]["depth"] + 1 if caller else 0
-            state = {"id": self.count, "depth": depth, "line": None, "raised": False}
+            above = self.frames[caller] if caller else None
+            state = {
+                "id": self.count,
+                "depth": depth,
+                "line": None,
+                "raised": False,
+                "fn": frame.f_code.co_name.strip("<>") if depth else None,
+                "caller": above,
+                "called_at": above["line"] if above else None,
+                "printed": 0,
+            }
             self.count += 1
             self.frames[frame] = state
 
@@ -164,13 +213,14 @@ class Recorder:
             if state["line"] is not None and not state["raised"]:
                 self.step(frame, state)
             state["line"] = frame.f_lineno
+            state["printed"] = len(self.printer.lines)
             state["raised"] = False
         elif event == "exception":
             state["raised"] = True
         elif event == "return":
             if state["line"] is not None and not state["raised"]:
                 is_call = state["depth"] > 0 and frame.f_code.co_name != "<module>"
-                self.step(frame, state, shown(arg, self.max_text) if is_call else None)
+                self.step(frame, state, self.shown(arg) if is_call else None)
             state["line"] = None
         return self.trace
 
@@ -194,6 +244,7 @@ def record(source, max_steps, max_ms, max_bytes, max_text):
     ending = {"kind": "finished"}
     try:
         code = compile(source, FILE, "exec")
+        recorder.quiet = quiet_lines(source)
     except (SyntaxError, ValueError) as error:
         message = f"{type(error).__name__}: {getattr(error, 'msg', None) or error}"
         ending = {"kind": "error", "message": message, "line": getattr(error, "lineno", None)}
@@ -215,6 +266,8 @@ def record(source, max_steps, max_ms, max_bytes, max_text):
         pass
     except BaseException as error:
         message = clip(f"{type(error).__name__}: {error}".rstrip(": "), 500)
+        if isinstance(error, ModuleNotFoundError):
+            message += ". Rooms have Python's standard library, but no other packages."
         ending = {"kind": "error", "message": message, "line": error_line(error)}
     finally:
         sys.stdout, sys.stderr, builtins.input = out, err, ask
@@ -222,4 +275,4 @@ def record(source, max_steps, max_ms, max_bytes, max_text):
     recorder.printer.close_line()
     if recorder.stopped:
         ending = {"kind": "stopped", "reason": recorder.stopped}
-    return json.dumps({"steps": recorder.steps, "output": recorder.printer.lines, "ending": ending})
+    return json.dumps({"steps": recorder.steps, "calls": recorder.calls, "output": recorder.printer.lines, "ending": ending})

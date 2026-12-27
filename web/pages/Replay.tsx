@@ -40,7 +40,7 @@ export function ReplayPage({ id }: { id: string }) {
       </header>
       <main id="main" className="panes">
         <section className="pane code" aria-label="Code"><Listing source={run.source} line={run.steps[at]?.line ?? null} wrong={steps.findings.some((f) => f.step === at)} /></section>
-        <section className="pane" aria-label="Values at this step"><Values steps={steps} at={at} /></section>
+        <section className="pane" aria-label="Values at this step"><Values steps={steps} at={at} onStep={onStep} /></section>
         <section className="pane side" aria-label="Notes">
           <h2>Notes</h2>
           {replay.notes.length ? <NoteList notes={replay.notes} onStep={onStep} /> : <p className="muted">Nobody left a note on this run.</p>}

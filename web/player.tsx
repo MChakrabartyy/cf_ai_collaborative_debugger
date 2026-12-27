@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { endingText, type Note } from '../shared/api';
 import { check, type Finding } from '../shared/checks';
-import { changedAt, describeStep, previousSteps } from '../shared/explain';
+import { alsoKnownAs, callers, changedAt, describeStep, historyOf, previousSteps } from '../shared/explain';
 import type { Recording, RecordedValue } from '../shared/trace';
 
 /** Everything the step views need, worked out once per run. */
@@ -49,7 +49,7 @@ export function Tape({ steps, at, onStep, notes = [] }: { steps: Steps; at: numb
     const step = run.steps[i]!;
     const changed = changedAt(run.steps, previous, i).at(-1);
     const said = run.output.slice(run.steps[i - 1]?.printed ?? 0, step.printed).at(-1);
-    const label = step.result && step.event !== 'line' ? step.result.text : changed ? changed.now.text : (said ?? '');
+    const label = step.result && step.event !== 'line' ? step.result.text : changed ? newPart(changed.was?.text ?? '', changed.now.text) : (said ?? '');
     const kind = wrong.has(i) ? ' wrong' : '';
     cells.push(
       <button
@@ -94,10 +94,25 @@ export function Stepper({ steps, at, onStep }: { steps: Steps; at: number; onSte
   );
 }
 
+/** For a long value that changed a little, the part that is new. The cells are too small for more. */
+function newPart(was: string, now: string): string {
+  if (now.length <= 14 || !was) return now;
+  let same = 0;
+  while (same < now.length && was[same] === now[same]) same++;
+  const from = Math.max(...[', ', '{ ', '['].map((mark) => {
+    const at = now.lastIndexOf(mark, same - 1);
+    return at < 0 ? 0 : at + mark.length;
+  }));
+  return from > 1 && from < now.length ? `…${now.slice(from)}` : now;
+}
+
 const kindName = (v: RecordedValue) => (v.kind === 'other' ? '' : v.kind);
 
-/** What every name held at this step. */
-export function Values({ steps, at }: { steps: Steps; at: number }) {
+const MAX_CALLERS = 8;
+
+/** What every name held at this step, and which calls led here. */
+export function Values({ steps, at, onStep }: { steps: Steps; at: number; onStep: (i: number) => void }) {
+  const [watched, setWatched] = useState('');
   const { run, previous, findings } = steps;
   const step = run.steps[at];
   if (!step) return <EmptyRun run={run} />;
@@ -105,6 +120,7 @@ export function Values({ steps, at }: { steps: Steps; at: number }) {
   const found = findings.filter((f) => f.step === at);
   const names = Object.entries(step.values).sort(([a], [b]) => Number(changed.has(b)) - Number(changed.has(a)));
   const output = run.output.slice(0, step.printed);
+  const above = callers(run, at);
   const isLast = at === run.steps.length - 1;
   return (
     <div className="values">
@@ -115,10 +131,19 @@ export function Values({ steps, at }: { steps: Steps; at: number }) {
       <dl>
         {names.map(([name, value]) => {
           const was = changed.get(name)?.was;
+          const also = alsoKnownAs(step, above, name);
           return (
             <div key={name} className={changed.has(name) ? 'changed' : ''}>
-              <dt>{name} <span className={`kind ${value.kind}`}>{kindName(value)}</span></dt>
-              <dd>{value.text}{was && <span className="was">was {was.text}</span>}</dd>
+              <dt>
+                <button type="button" className="quiet" aria-expanded={watched === name} title="Every value it had" onClick={() => setWatched(watched === name ? '' : name)}>{name}</button>
+                {' '}<span className={`kind ${value.kind}`}>{kindName(value)}</span>
+              </dt>
+              <dd>
+                {value.text}
+                {was && <span className="was">was {was.text}</span>}
+                {also.length > 0 && <span className="also">Same {value.kind} as <code>{also.join(', ')}</code></span>}
+                {watched === name && <History steps={steps} at={at} name={name} onStep={onStep} />}
+              </dd>
             </div>
           );
         })}
@@ -127,7 +152,40 @@ export function Values({ steps, at }: { steps: Steps; at: number }) {
           <dd className="output">{output.length ? output.slice(-50).join('\n') : 'Nothing yet'}</dd>
         </div>
       </dl>
+      {above.length > 0 && (
+        <section className="callers" aria-label="Call stack">
+          {above.slice(0, MAX_CALLERS).map((c) => (
+            <details key={c.frame}>
+              <summary>Called from {c.fn ?? 'the main program'}{c.line ? `, line ${c.line}` : ''}</summary>
+              {c.values && Object.keys(c.values).length > 0 ? (
+                <dl>{Object.entries(c.values).map(([name, v]) => <div key={name}><dt>{name}</dt><dd>{v.text}</dd></div>)}</dl>
+              ) : <p>No step was recorded in it before this call.</p>}
+            </details>
+          ))}
+          {above.length > MAX_CALLERS && <p>And {above.length - MAX_CALLERS} more calls above that</p>}
+        </section>
+      )}
     </div>
+  );
+}
+
+const MAX_MOMENTS = 40;
+
+/** The life of one variable: each value it had in this call, and when. */
+function History({ steps: { run }, at, name, onStep }: { steps: Steps; at: number; name: string; onStep: (i: number) => void }) {
+  const all = historyOf(run.steps, at, name);
+  const now = all.findLastIndex((m) => m.step <= at);
+  const from = Math.max(0, Math.min(now - MAX_MOMENTS / 2, all.length - MAX_MOMENTS));
+  return (
+    <ol className="history" aria-label={`Every value of ${name}`}>
+      {from > 0 && <li>{from} earlier</li>}
+      {all.slice(from, from + MAX_MOMENTS).map((m, i) => (
+        <li key={m.step}>
+          <button type="button" aria-current={from + i === now ? 'step' : undefined} onClick={() => onStep(m.step)}><span>Step {m.step + 1}</span> {m.value.text}</button>
+        </li>
+      ))}
+      {from + MAX_MOMENTS < all.length && <li>{all.length - from - MAX_MOMENTS} later</li>}
+    </ol>
   );
 }
 

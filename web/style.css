@@ -152,6 +152,19 @@ textarea.mono { font: 15px/1.55 var(--mono); }
 .was { display: block; font-size: 14px; font-weight: 400; color: var(--soft); }
 .output { white-space: pre-wrap; max-height: 180px; overflow: auto; }
 
+.values dt .quiet { font: inherit; text-decoration-style: dotted; }
+.also { display: block; margin-top: 3px; font: 15px/1.4 'Familjen Grotesk Variable', sans-serif; color: var(--blue); }
+.history { list-style: none; max-height: 240px; margin-top: 8px; overflow: auto; border-left: 3px solid var(--tape); font-size: 14px; font-weight: 400; }
+.history li { padding-left: 10px; color: var(--soft); }
+.history button { display: grid; grid-template-columns: 72px 1fr; width: 100%; margin-left: -6px; padding: 4px 6px; border: 0; border-radius: 4px; background: none; color: var(--ink); text-align: left; }
+.history button span { color: var(--soft); }
+.history button:hover { background: var(--tape-pale); }
+.history [aria-current] { background: var(--tape); }
+.history [aria-current] span { color: inherit; }
+.callers { padding-top: 6px; border-top: 1px solid var(--line); }
+.callers summary { padding: 7px 0; font-size: 15px; cursor: pointer; }
+.callers dl { padding-left: 14px; }
+
 /* The tape */
 .tape { background: var(--tape); }
 .tape-head, .stepper { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
@@ -266,6 +279,7 @@ dialog::backdrop { background: #17161a99; }
   .count { min-width: 0; font-size: 15px; }
   .tape-head .grow { display: none; }
   .strip { height: 88px; }
+  .history button { min-height: 40px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .strip { scroll-behavior: smooth; }

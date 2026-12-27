@@ -1,4 +1,4 @@
-import type { RecordedValue, Run, Step } from './trace';
+import type { RecordedValue, Recording, Run, Step } from './trace';
 
 /** For each step, the step before it in the same call, or -1. */
 export function previousSteps(steps: Step[]): number[] {
@@ -40,12 +40,71 @@ export function describeStep(steps: Step[], previous: number[], i: number): stri
   return `${main.name} ${main.was ? 'became' : 'is'} ${main.now.text}${more}`;
 }
 
+export interface Caller {
+  frame: number;
+  fn: string | null;
+  /** The line that made the call. */
+  line: number | null;
+  /** What the caller held while it waits. Null if it had no step yet. */
+  values: Step['values'] | null;
+}
+
+/** The calls that led to step i, the nearest first. */
+export function callers({ steps, calls = {} }: Recording, i: number): Caller[] {
+  const found: Caller[] = [];
+  let call = calls[steps[i]!.frame];
+  // The length check guards against a run from the API whose calls go in a circle.
+  while (call && call.caller !== null && found.length < 1_000) {
+    const { caller: frame, line } = call;
+    let at = i;
+    while (at >= 0 && steps[at]!.frame !== frame) at--;
+    call = calls[frame];
+    found.push({ frame, fn: call?.fn ?? null, line, values: steps[at]?.values ?? null });
+  }
+  return found;
+}
+
+export interface Moment {
+  step: number;
+  value: RecordedValue;
+}
+
+/** Each step where a name got a new value, within the call that step i belongs to. */
+export function historyOf(steps: Step[], i: number, name: string): Moment[] {
+  const found: Moment[] = [];
+  steps.forEach((step, at) => {
+    const value = step.values[name];
+    if (step.frame === steps[i]!.frame && value && value.text !== found.at(-1)?.value.text) found.push({ step: at, value });
+  });
+  return found;
+}
+
+/** Other names for the same list or object, here and in the calls that led here. */
+export function alsoKnownAs(step: Step, above: Caller[], name: string): string[] {
+  const ref = step.values[name]?.ref;
+  if (ref === undefined) return [];
+  const here = Object.entries(step.values).filter(([n, v]) => n !== name && v.ref === ref).map(([n]) => n);
+  const there = above.flatMap((c) =>
+    Object.entries(c.values ?? {})
+      .filter(([n, v]) => v.ref === ref && !(n in step.values))
+      .map(([n]) => (c.fn ? `${n} in ${c.fn}` : n)),
+  );
+  return [...new Set([...here, ...there])];
+}
+
+// The numbers in `ref` are left out, because one more object early on shifts them all.
+function sameValues(a: Step, b: Step): boolean {
+  const names = Object.keys(a.values);
+  return names.length === Object.keys(b.values).length
+    && names.every((n) => a.values[n]!.text === b.values[n]?.text && a.values[n]!.kind === b.values[n]?.kind);
+}
+
 /** The first step where two runs stop agreeing, or -1 if one never strays. */
 export function firstDifference(a: Run, b: Run): number {
   const length = Math.min(a.steps.length, b.steps.length);
   for (let i = 0; i < length; i++) {
     const [x, y] = [a.steps[i]!, b.steps[i]!];
-    if (x.line !== y.line || JSON.stringify(x.values) !== JSON.stringify(y.values)) return i;
+    if (x.line !== y.line || !sameValues(x, y)) return i;
   }
   return a.steps.length === b.steps.length ? -1 : length;
 }

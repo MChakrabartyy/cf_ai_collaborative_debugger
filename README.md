@@ -1,12 +1,13 @@
 # CollabCode
 
-A debugger you can send as a link. Run a small JavaScript or Python program once, and everyone in the room steps through the same recording, sees what each variable held, and pins notes to the step where it went wrong.
+A debugger you can send as a link. Run a small JavaScript, TypeScript or Python program once, and everyone in the room steps through the same recording, sees what each variable held, and pins notes to the step where it went wrong.
 
 ![A room at step 6 of a run, where sum turns from the number 12 into the text "1228"](docs/room.png)
 
 ## What it does
 
 - Records every line of a run, up to 5,000 steps or 5 seconds, with the value of every variable
+- Shows every value a variable had, which calls led to a step, and when two names hold the same list
 - Merges typing from everyone in the room, also after a lost connection
 - Points at eleven common mistakes without AI, such as a number turning into text
 - Compares a run with the one before and jumps to the first step that differs
@@ -18,11 +19,15 @@ A debugger you can send as a link. Run a small JavaScript or Python program once
 
 It runs one file, without packages, files, network or a web page. Assistants cannot run code or change it: a suggested edit waits until a person accepts it. A room is deleted after 90 days without a visit. The site lists all limits at `/limits`.
 
+## Similar projects
+
+[Python Tutor](https://pythontutor.com) taught many people to read a run as steps, with its call stack and shared objects. [Cyberbrain](https://github.com/laike9m/Cyberbrain) follows one variable through a Python run. CollabCode does both in a room that several people are in at once, with notes pinned to steps, a comparison between runs, and an API. All its code is its own. It does not draw objects as a diagram, which Python Tutor does better.
+
 ## How it works
 
 | Part | Where | Why |
 |---|---|---|
-| Recorder | `recorder/` | JavaScript is rewritten with [acorn](https://github.com/acornjs/acorn) so each statement reports its values. Python runs in [Pyodide](https://pyodide.org) with a trace function. |
+| Recorder | `recorder/` | JavaScript is rewritten with [acorn](https://github.com/acornjs/acorn) so each statement reports its values. [Sucrase](https://github.com/alangpierce/sucrase) takes TypeScript's types out first. Python runs in [Pyodide](https://pyodide.org) with a trace function. |
 | Sandbox | `web/runner.ts`, `web/public/runner/` | Code runs in the browser of whoever pressed Run, inside a frame with its own empty origin and no network. It never runs on a server. |
 | Rooms | `server/room.ts` | One Cloudflare Durable Object per room, with its own SQLite. Typing is merged with [Yjs](https://yjs.dev). |
 | Checks | `shared/checks.ts` | Eleven rules that read recorded steps. |

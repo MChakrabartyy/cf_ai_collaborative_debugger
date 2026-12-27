@@ -211,7 +211,7 @@ export default function Room({ id }: { id: string }) {
           <div className="code-head">
             {canEdit ? (
               <select aria-label="Language" value={view.language} onChange={(e) => call('', { method: 'PATCH', body: { language: e.target.value as Language } }).catch(fail)}>
-                <option value="javascript">JavaScript</option>
+                <option value="javascript">JavaScript / TS</option>
                 <option value="python">Python</option>
               </select>
             ) : <span>{view.language === 'python' ? 'Python' : 'JavaScript'}, watch only</span>}
@@ -226,7 +226,7 @@ export default function Room({ id }: { id: string }) {
         </section>
 
         <section className="pane" aria-label="Values at this step">
-          {steps ? <Values steps={steps} at={at} /> : (
+          {steps ? <Values steps={steps} at={at} onStep={onStep} /> : (
             <div className="values">
               <h2>Nothing has run yet</h2>
               <p>{canEdit ? 'Press Run to record this program. Everyone in the room will see the same steps.' : 'Steps show up here as soon as someone with the edit link runs the code.'}</p>

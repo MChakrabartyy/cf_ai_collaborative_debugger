@@ -28,7 +28,9 @@ const name = z.string().trim().min(1, 'Add a name.').max(40);
 const value = z.object({
   kind: z.enum(['number', 'text', 'boolean', 'nothing', 'list', 'object', 'function', 'other']),
   text: z.string().max(400),
+  ref: z.number().int().positive().optional(),
 });
+const index = z.number().int().nonnegative();
 const RunBody = z.object({
   by: name,
   source: z.string().max(MAX_SOURCE_LENGTH),
@@ -47,6 +49,9 @@ const RunBody = z.object({
       }),
     )
     .max(MAX_STEPS),
+  calls: z
+    .record(z.string().regex(/^\d{1,7}$/), z.object({ fn: z.string().max(200).nullable(), caller: index.nullable(), line: index.nullable() }))
+    .optional(),
   output: z.array(z.string()),
   ending: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('finished') }),

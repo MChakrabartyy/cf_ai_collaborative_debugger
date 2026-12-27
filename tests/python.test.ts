@@ -1,6 +1,7 @@
 import { loadPyodide } from 'pyodide';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { pythonRecorder } from '../recorder/python';
+import { alsoKnownAs, callers } from '../shared/explain';
 import type { Recording } from '../shared/trace';
 
 let run: (source: string) => Recording;
@@ -19,7 +20,6 @@ describe('Python steps', () => {
   it('records the shared default list bug', () => {
     const r = run('def add(x, seen=[]):\n    seen.append(x)\n    return seen\n\na = add(1)\nb = add(2)\nprint(a, b)');
     expect(brief(r)).toEqual([
-      '1 line',
       '2 line x=1 seen=[1]',
       '3 return x=1 seen=[1] -> [1]',
       '5 line a=[1]',
@@ -60,5 +60,17 @@ describe('Python steps', () => {
   });
   it('explains that input is not available', () => {
     expect(run('n = input()').ending).toMatchObject({ kind: 'error', line: 1 });
+  });
+
+  it('knows the caller, and when two names share a list', () => {
+    const r = run('def add(items):\n    items.append(1)\n\nana = []\nben = ana\nadd(ben)');
+    const at = r.steps.findIndex((s) => s.fn === 'add');
+    const above = callers(r, at);
+    expect(above.map((c) => [c.fn, c.line])).toEqual([[null, 6]]);
+    expect(alsoKnownAs(r.steps[at]!, above, 'items')).toEqual(['ana', 'ben']);
+  });
+
+  it('says why a package is missing', () => {
+    expect(run('import numpy').ending).toMatchObject({ line: 1, message: expect.stringContaining('standard library, but no other packages') });
   });
 });

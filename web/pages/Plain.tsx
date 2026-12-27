@@ -9,8 +9,8 @@ export function Limits() {
       <p className="lead">It is a tool for one small program and the people looking at it. These are its limits today.</p>
       <h2>Running code</h2>
       <ul>
-        <li>JavaScript and Python only. Python is version 3.14 with its standard library, and no pip packages.</li>
-        <li>One file. JavaScript cannot use import, and TypeScript is not supported.</li>
+        <li>JavaScript, TypeScript and Python only. TypeScript's types are removed before the run, not checked. Python is version 3.14 with its standard library, and no pip packages.</li>
+        <li>One file. JavaScript cannot use import.</li>
         <li>No internet, files, keyboard input or web page. Code can calculate and print.</li>
         <li>A run stops after 5 seconds, 5,000 steps or about 1 MB of recording, whichever comes first.</li>
         <li>Values are shown up to 200 characters, and lists up to 50 items.</li>

@@ -2,12 +2,14 @@ import {
   MAX_RUN_BYTES,
   MAX_RUN_MS,
   MAX_STEPS,
+  type Call,
   type Ending,
   type RecordedValue,
   type Recording,
   type Step,
   type StepEvent,
 } from '../shared/trace';
+import { transform } from 'sucrase';
 import { clip, printed, record } from './inspect';
 import { instrument, UnsupportedCode } from './instrument';
 
@@ -26,11 +28,14 @@ class Stopped extends Error {}
 
 class Recorder {
   steps: Step[] = [];
+  calls: Record<number, Call> = {};
   output: string[] = [];
   stopped: StopReason | null = null;
   current: Frame;
   frames = 0;
   thrown: { error: unknown; line: number } | null = null;
+  private readonly refs = new WeakMap<object, number>();
+  private seen = 0;
   private size = 0;
   private readonly deadline: number;
 
@@ -54,6 +59,15 @@ class Recorder {
     if (this.size > MAX_RUN_BYTES * 0.8) this.stop('size');
   }
 
+  /** A value as it is now, with a number that says which list or object it is. */
+  record(value: unknown): RecordedValue {
+    const shown = record(value);
+    if (shown.kind !== 'list' && shown.kind !== 'object') return shown;
+    let ref = this.refs.get(value as object);
+    if (ref === undefined) this.refs.set(value as object, (ref = ++this.seen));
+    return { ...shown, ref };
+  }
+
   print(args: unknown[]): void {
     this.check();
     const text = clip(args.map(printed).join(' '), MAX_PRINTED_LENGTH);
@@ -66,6 +80,7 @@ class Frame {
   /** The line that is running now. */
   l = 0;
   readonly id: number;
+  private readonly calledAt: number | null;
 
   constructor(
     private readonly run: Recorder,
@@ -74,6 +89,16 @@ class Frame {
     private readonly caller: Frame | null,
   ) {
     this.id = run.frames++;
+    this.calledAt = caller?.l || null;
+  }
+
+  /** Lists this call and everything that led to it. Calls without a step are left out. */
+  private list(): void {
+    const { calls } = this.run;
+    for (let f: Frame | null = this; f && !calls[f.id]; f = f.caller) {
+      calls[f.id] = { fn: f.fn, caller: f.caller?.id ?? null, line: f.calledAt };
+      this.run.grow(60 + (f.fn?.length ?? 0));
+    }
   }
 
   enter(fn: string, line: number): Frame {
@@ -99,6 +124,7 @@ class Frame {
     run.check();
     if (run.steps.length >= MAX_STEPS) run.stop('steps');
     run.current = this;
+    this.list();
     const values: Step['values'] = {};
     let size = 90;
     for (const name of Object.keys(readers)) {
@@ -109,9 +135,9 @@ class Frame {
         continue; // Declared further down, so it has no value yet.
       }
       if (typeof value === 'function') continue;
-      const shown = record(value);
+      const shown = run.record(value);
       values[name] = shown;
-      size += name.length + shown.text.length + 32;
+      size += name.length + shown.text.length + 42;
     }
     run.grow(size);
     run.steps.push({
@@ -127,7 +153,7 @@ class Frame {
   }
 
   v<T>(line: number, value: T, readers: Readers, event: StepEvent): T {
-    this.s(line, readers, event, record(value));
+    this.s(line, readers, event, this.run.record(value));
     return value;
   }
 }
@@ -183,13 +209,14 @@ export async function recordJavaScript(source: string, limitMs = MAX_RUN_MS): Pr
     language: 'javascript',
     source,
     steps: run?.steps ?? [],
+    calls: run?.calls ?? {},
     output: run?.output ?? [],
     ending,
   });
 
   let program: (...args: unknown[]) => Promise<void>;
   try {
-    const code = instrument(source);
+    const code = instrumentEither(source);
     program = new AsyncFunction(
       '__f',
       'console',
@@ -264,6 +291,26 @@ export async function recordJavaScript(source: string, limitMs = MAX_RUN_MS): Pr
 function describe(error: unknown): string {
   if (error instanceof Error) return clip(`${error.name}: ${error.message}`, 500);
   return clip(`Threw ${printed(error)}`, 500);
+}
+
+/** TypeScript is accepted too: its types are removed, and every line keeps its number. */
+function instrumentEither(source: string): string {
+  try {
+    return instrument(source);
+  } catch (error) {
+    if (error instanceof UnsupportedCode) throw error;
+    let plain: string;
+    try {
+      plain = transform(source, { transforms: ['typescript'], disableESTransforms: true, keepUnusedImports: true }).code;
+    } catch (typed) {
+      // Neither can read it. Whichever got further is closer to the real mistake.
+      const loc = (typed as { loc?: { line: number } }).loc;
+      throw loc && loc.line > ((error as { loc?: { line: number } }).loc?.line ?? 0)
+        ? { message: (typed as Error).message.replace(/^Error transforming [^:]*: /, ''), loc }
+        : error;
+    }
+    return instrument(plain);
+  }
 }
 
 function unreadable(error: unknown): Ending {

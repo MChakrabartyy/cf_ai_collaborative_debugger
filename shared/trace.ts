@@ -19,6 +19,8 @@ export interface RecordedValue {
   kind: ValueKind;
   /** Short printable form, already cut to MAX_VALUE_LENGTH. Text is quoted. */
   text: string;
+  /** Lists and objects only. Two names with the same number hold the very same thing. */
+  ref?: number;
 }
 
 /** What happened at a step. Loops and tests are separate from ordinary lines. */
@@ -42,6 +44,13 @@ export interface Step {
   printed: number;
 }
 
+/** Who called a function, and from which line. */
+export interface Call {
+  fn: string | null;
+  caller: number | null;
+  line: number | null;
+}
+
 export type Ending =
   | { kind: 'finished' }
   | { kind: 'error'; message: string; line: number | null }
@@ -52,6 +61,8 @@ export interface Recording {
   language: Language;
   source: string;
   steps: Step[];
+  /** The calls that have steps, and their callers, by `frame` number. */
+  calls?: Record<number, Call>;
   output: string[];
   ending: Ending;
 }

@@ -38,7 +38,7 @@ export function Home() {
             <div className="demo-top">
               <Listing source={run.source} line={run.steps[at]!.line} wrong={wrong} />
               <div className="demo-side">
-                <Values steps={steps} at={at} />
+                <Values steps={steps} at={at} onStep={setAt} />
                 {note && <p className="demo-note"><strong>{note.author}</strong> {note.text}</p>}
               </div>
             </div>
@@ -68,9 +68,10 @@ export function Home() {
         <div>
           <h2>What it does</h2>
           <ul>
-            <li>Records JavaScript and Python line by line, up to 5,000 steps or 5 seconds</li>
+            <li>Records JavaScript, TypeScript and Python line by line, up to 5,000 steps or 5 seconds</li>
             <li>Merges typing from everyone in the room, also after a lost connection</li>
             <li>Points at eleven common mistakes without any AI, such as a number turning into text</li>
+            <li>Shows every value a variable had, which call it was in, and when two names share one list</li>
             <li>Shares a finished run as a page anyone can step through</li>
             <li>Lets Claude and other assistants read the steps through MCP</li>
           </ul>
@@ -82,7 +83,7 @@ export function Home() {
             <li>Debug a whole project. A room holds one file</li>
             <li>Run HTML pages, React or anything else that needs a screen</li>
             <li>Let an assistant run or change your code by itself</li>
-            <li>Keep rooms for ever. An unused room is deleted after 90 days</li>
+            <li>Keep rooms forever. An unused room is deleted after 90 days</li>
           </ul>
           <Link href="/limits">All the limits</Link>
         </div>
@@ -90,7 +91,7 @@ export function Home() {
 
       <section className="band split">
         <div>
-          <h2>Bugs to practise on</h2>
+          <h2>Bugs to practice on</h2>
           <p>{PRACTICE.length} small broken programs. Each says what it should print and tells you when you have fixed it.</p>
           <Link href="/practice">See all of them</Link>
         </div>
