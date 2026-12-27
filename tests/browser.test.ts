@@ -164,6 +164,18 @@ except BaseException as e:
     expect(text).toBe('blocked');
   });
 
+  it('starts every Python run fresh', async () => {
+    const page = await person('Ana');
+    await page.goto(link(await room({ language: 'python', source: 'from decimal import getcontext, Decimal\nprint(Decimal(1) / Decimal(7))\ngetcontext().prec = 2' })));
+    for (const number of [1, 2]) {
+      await run(page);
+      await page.locator('.tape-head select option', { hasText: `Run ${number} ` }).waitFor({ state: 'attached', timeout: 40_000 });
+      await expect.poll(() => page.locator('.tape-head select').innerText()).toContain(`Run ${number}`);
+    }
+    await page.getByText('Same steps as run 1').waitFor();
+    await page.context().close();
+  });
+
   it('stops a loop that never ends and can run again', async () => {
     const { ending } = await printed('let i = 0;\nwhile (true) i++;');
     expect(ending).toMatch(/Stopped after/);

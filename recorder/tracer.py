@@ -2,10 +2,14 @@
 
 import ast
 import builtins
+import enum
+import gc
 import json
 import reprlib
 import sys
 import time
+import types
+from itertools import islice
 
 FILE = "main.py"
 
@@ -23,6 +27,95 @@ class Shown(reprlib.Repr):
         self.maxstring = 1000
         self.maxlong = 100
         self.maxother = 200
+
+    def repr1(self, x, level):
+        """Never runs the person's own code, which could change what is being recorded."""
+        kind = type(x)
+        for base in (bool, int, float, complex, str, bytes):
+            if isinstance(x, base):
+                if kind is not base and is_enum(x):
+                    return self.enum(x)
+                text = base.__repr__(x)
+                return clip(text, self.maxstring)
+        if isinstance(x, dict):
+            return self.named(kind, dict, self.pairs(dict.items(x), level))
+        for base, left, right in ((list, "[", "]"), (tuple, "(", ")"), (set, "{", "}"), (frozenset, "{", "}")):
+            if isinstance(x, base):
+                fields = getattr(kind, "_fields", None) if base is tuple else None
+                if type(fields) is tuple:
+                    names = zip(fields, tuple.__iter__(x))
+                    return f"{kind.__name__}({self.fields(names, level)})"
+                items = base.__iter__(x)
+                size = base.__len__(x)
+                if level <= 0 and size:
+                    return f"{left}...{right}"
+                parts = [self.repr1(item, level - 1) for item in islice(items, self.maxlist)]
+                if base in (set, frozenset):
+                    parts.sort(key=lambda part: (len(part), part) if part[:1].isdigit() else (0, part))
+                if size > self.maxlist:
+                    parts.append("...")
+                comma = "," if base is tuple and size == 1 else ""
+                text = f"{left}{', '.join(parts)}{comma}{right}" if size or base in (list, tuple) else ""
+                if base in (set, frozenset) and (not size or base is frozenset):
+                    return f"{kind.__name__}({text})"
+                return self.named(kind, base, text)
+        if is_enum(x):
+            return self.enum(x)
+        if kind.__module__ == "__main__":
+            if isinstance(x, BaseException):
+                args = BaseException.args.__get__(x)
+                return f"{kind.__name__}({', '.join(self.repr1(a, level - 1) for a in args)})"
+            return f"{kind.__name__}({self.fields(own_fields(x), level)})"
+        if kind.__module__ in ("collections", "types") and kind.__name__ in ("deque", "SimpleNamespace"):
+            inner = self.repr1(list(x), level) if kind.__name__ == "deque" else self.fields(own_fields(x), level)
+            return f"{kind.__name__}({inner})"
+        return clip(object.__repr__(x) if holds_own(x) else repr(x), self.maxother)
+
+    def named(self, kind, base, text):
+        return text if kind is base else f"{kind.__name__}({text})"
+
+    def enum(self, x):
+        return f"{type(x).__name__}.{object.__getattribute__(x, '_name_')}"
+
+    def pairs(self, items, level):
+        items = list(islice(items, self.maxdict + 1))
+        if level <= 0 and items:
+            return "{...}"
+        parts = [f"{self.repr1(k, level - 1)}: {self.repr1(v, level - 1)}" for k, v in items[: self.maxdict]]
+        return "{" + ", ".join(parts + ["..."] * (len(items) > self.maxdict)) + "}"
+
+    def fields(self, items, level):
+        items = list(items)
+        if level <= 0 and items:
+            return "..."
+        return ", ".join(f"{name}={self.repr1(v, level - 1)}" for name, v in items[: self.maxdict])
+
+
+def is_enum(x):
+    return isinstance(type(x), enum.EnumType) and "_name_" in object.__getattribute__(x, "__dict__")
+
+
+def holds_own(x):
+    """A library object that keeps the person's own objects would call their methods to print itself."""
+    try:
+        return any(type(part).__module__ == "__main__" for part in gc.get_referents(x) if part is not type(x))
+    except Exception:
+        return True
+
+
+def own_fields(x):
+    """What an object holds, read past any __getattr__ or property of the person's."""
+    try:
+        yield from object.__getattribute__(x, "__dict__").items()
+    except AttributeError:
+        pass
+    for kind in type(x).__mro__:
+        for name, slot in vars(kind).items():
+            if isinstance(slot, types.MemberDescriptorType):
+                try:
+                    yield name, slot.__get__(x)
+                except AttributeError:
+                    pass
 
 
 SHOWN = Shown()

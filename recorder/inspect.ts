@@ -55,11 +55,11 @@ function write(value: unknown, depth: number, parents: object[]): string {
     return Object.is(value, -0) ? '-0' : String(value);
   }
   if (parents.includes(value)) return '[circular]';
-  if (value instanceof Error) return `${value.name}: ${value.message}`;
+  if (value instanceof Error) return `${plain(value, 'name')}: ${plain(value, 'message')}`;
   if (value instanceof Date) {
-    return Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString();
+    return Number.isNaN(Date.prototype.getTime.call(value)) ? 'Invalid Date' : Date.prototype.toISOString.call(value);
   }
-  if (value instanceof RegExp) return String(value);
+  if (value instanceof RegExp) return RegExp.prototype.toString.call(value);
   if (value instanceof Promise) return 'Promise';
 
   const inner = [...parents, value];
@@ -76,12 +76,12 @@ function write(value: unknown, depth: number, parents: object[]): string {
   }
   if (value instanceof Map) {
     if (depth >= MAX_DEPTH) return `Map(${value.size})`;
-    const parts = take(value.entries()).map(([k, v]) => `${next(k)} => ${next(v)}`);
+    const parts = take(Map.prototype.entries.call(value)).map(([k, v]) => `${next(k)} => ${next(v)}`);
     return wrap(`Map(${value.size}) {`, parts, value.size - MAX_ITEMS, '}');
   }
   if (value instanceof Set) {
     if (depth >= MAX_DEPTH) return `Set(${value.size})`;
-    return wrap(`Set(${value.size}) {`, take(value.values()).map(next), value.size - MAX_ITEMS, '}');
+    return wrap(`Set(${value.size}) {`, take(Set.prototype.values.call(value)).map(next), value.size - MAX_ITEMS, '}');
   }
 
   const proto = Object.getPrototypeOf(value);
@@ -95,6 +95,15 @@ function write(value: unknown, depth: number, parents: object[]): string {
     return `${/^[\w$]+$/.test(key) ? key : JSON.stringify(key)}: ${shown}`;
   });
   return wrap(`${type}{`, parts, keys.length - MAX_ITEMS, '}');
+}
+
+/** A text property, wherever it is inherited from, without running a getter. */
+function plain(value: object, key: string): string {
+  for (let o: object | null = value; o; o = Object.getPrototypeOf(o)) {
+    const own = Object.getOwnPropertyDescriptor(o, key);
+    if (own) return typeof own.value === 'string' ? own.value : '[getter]';
+  }
+  return '';
 }
 
 /** One item of a list. Somebody's getter is named, not run. */

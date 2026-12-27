@@ -13,6 +13,7 @@ interface Box {
 
 let code: Promise<string> | null = null;
 let python: Promise<Box> | null = null;
+let pythonFiles: Promise<PythonFiles> | null = null;
 
 const get = async (path: string): Promise<Response> => {
   const response = await fetch(path);
@@ -67,17 +68,22 @@ async function openBox(): Promise<Box> {
   return box;
 }
 
-/** Downloads and starts Python once, then keeps it for later runs. */
+function getPython(): Promise<PythonFiles> {
+  pythonFiles ??= Promise.all([
+    get(`${PYTHON_FILES}/pyodide.asm.mjs`).then((r) => r.arrayBuffer()),
+    get(`${PYTHON_FILES}/pyodide.asm.wasm`).then((r) => r.arrayBuffer()),
+    get(`${PYTHON_FILES}/python_stdlib.zip`).then((r) => r.arrayBuffer()),
+    get(`${PYTHON_FILES}/pyodide-lock.json`).then((r) => r.text()),
+  ]).then(([module, wasm, library, lock]) => ({ module, wasm, library, lock }));
+  pythonFiles.catch(() => (pythonFiles = null));
+  return pythonFiles;
+}
+
+/** Starts a Python for the next run. The download happens once. */
 export function preparePython(): Promise<Box> {
   python ??= (async () => {
-    const [box, module, wasm, library, lock] = await Promise.all([
-      openBox(),
-      get(`${PYTHON_FILES}/pyodide.asm.mjs`).then((r) => r.arrayBuffer()),
-      get(`${PYTHON_FILES}/pyodide.asm.wasm`).then((r) => r.arrayBuffer()),
-      get(`${PYTHON_FILES}/python_stdlib.zip`).then((r) => r.arrayBuffer()),
-      get(`${PYTHON_FILES}/pyodide-lock.json`).then((r) => r.text()),
-    ]);
-    const files: PythonFiles = { module, wasm, library, lock };
+    const files = await getPython();
+    const box = await openBox();
     const reply = await box.ask({ type: 'python', files }, 60_000);
     if (reply?.type !== 'ready') {
       box.close();
@@ -91,12 +97,12 @@ export function preparePython(): Promise<Box> {
 
 export async function runCode(language: Language, source: string): Promise<Recording> {
   const box = language === 'python' ? await preparePython() : await openBox();
+  // Every run gets a clean box, so nothing an earlier program changed can reach it.
+  if (language === 'python') python = null;
   const reply = await box.ask({ type: 'run', language, source }, MAX_RUN_MS + 2000);
-  // Python is slow to start, so it stays. JavaScript gets a clean box each time.
-  if (language === 'javascript' || reply?.type !== 'done') {
-    box.close();
-    if (language === 'python') python = null;
-  }
+  box.close();
+  // Python takes a moment to start, so the next one starts while people look at this run.
+  if (language === 'python') void preparePython().catch(() => {});
   if (reply?.type === 'done') return reply.recording;
   if (reply?.type === 'failed') throw new Error('The runner stopped unexpectedly. Run it again.');
   // One long calculation can block the recorder itself. The frame is gone now.

@@ -13,7 +13,7 @@ export function Limits() {
         <li>One file. JavaScript cannot use import.</li>
         <li>No internet, files, keyboard input or web page. Code can calculate and print.</li>
         <li>A run stops after 5 seconds, 5,000 steps or about 1 MB of recording, whichever comes first.</li>
-        <li>Values are shown up to 200 characters, and lists up to 50 items.</li>
+        <li>Values are shown up to 200 characters, and lists up to 50 items. Your own Python objects are shown by their fields, because running their __repr__ could change the run.</li>
         <li>JavaScript runs in strict mode, so a variable needs let, const or var.</li>
         <li>One very long calculation without any steps in between is stopped, and its recording is lost.</li>
       </ul>

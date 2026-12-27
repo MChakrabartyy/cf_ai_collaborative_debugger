@@ -78,7 +78,7 @@ export function check({ steps, ending, source, language }: Recording): Finding[]
         return was && holds(now) && holds(was) && was.text !== now.text;
       });
       for (const [a, now] of moved) {
-        const other = moved.find(([b, v]) => b !== a && v.text === now.text && before.values[b]!.text === before.values[a]!.text);
+        const other = moved.find(([b, v]) => b !== a && now.ref !== undefined && v.ref === now.ref);
         if (other && mentions(code, a) && !mentions(code, other[0])) {
           add('same-object', [a, other[0]].sort().join(), i, `${a} and ${other[0]} are the same ${now.kind}. This line names only ${a}, but both changed.`);
         }

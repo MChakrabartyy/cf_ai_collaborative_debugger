@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { recordJavaScript } from '../recorder/javascript';
+import { check } from '../shared/checks';
 import type { Run } from '../shared/trace';
 import { alsoKnownAs, callers, firstDifference, historyOf } from '../shared/explain';
 
@@ -99,6 +100,22 @@ it('sees a difference in what was printed, tested or returned', async () => {
   const f = (n: number) => `const f = () => ${n};\nconst a = 1;\nif (f() > 1) a;`;
   expect(firstDifference(await run(f(1)), await run(f(2)))).toBe(2); // const f, const a, then the return
   expect(firstDifference(await run(f(1)), await run(f(1)))).toBe(-1);
+});
+
+it('does not run overridden methods of maps, dates or errors', async () => {
+  const run = await recordJavaScript(`class M extends Map { entries() { console.log('ran'); return []; } }
+class D extends Date { getTime() { console.log('ran'); return 0; } }
+class E extends Error { get name() { console.log('ran'); return 'E'; } }
+const all = [new M([[1, 2]]), new D(0), new E('no'), new TypeError('bad'), /a/g];`);
+  expect(run.output).toEqual([]);
+  expect(run.steps.at(-1)!.values.all!.text).toBe('[Map(1) { 1 => 2 }, 1970-01-01T00:00:00.000Z, [getter]: no, TypeError: bad, /a/g]');
+});
+
+it('tells equal lists from the same list', async () => {
+  const code = (b: string) => `const a = [1], b = ${b};\nfunction change(x) { x.push(2); if (b !== a) b.push(2); }\nchange(a);`;
+  const rules = async (b: string) => check(await recordJavaScript(code(b))).map((f) => f.rule);
+  expect(await rules('[1]')).not.toContain('same-object');
+  expect(await rules('a')).toContain('same-object');
 });
 
 it('does not run a getter inside a list', async () => {

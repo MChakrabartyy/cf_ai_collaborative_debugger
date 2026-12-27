@@ -55,7 +55,7 @@ describe('Python steps', () => {
   it('runs classes, generators and the standard library', () => {
     const r = run('from collections import Counter\nclass P:\n    def __init__(self, n):\n        self.n = n\n    def __repr__(self):\n        return f"P({self.n})"\np = P(1)\nprint(p, sum(x for x in range(3)), Counter("aab")["a"], end="!")');
     expect(r.output).toEqual(['P(1) 3 2!']);
-    expect(r.steps.at(-1)?.values.p?.text).toBe('P(1)');
+    expect(r.steps.at(-1)?.values.p?.text).toBe('P(n=1)');
     expect(r.ending).toEqual({ kind: 'finished' });
   });
   it('explains that input is not available', () => {
@@ -68,6 +68,57 @@ describe('Python steps', () => {
     const above = callers(r, at);
     expect(above.map((c) => [c.fn, c.line])).toEqual([[null, 6]]);
     expect(alsoKnownAs(r.steps[at]!, above, 'items')).toEqual(['ana', 'ben']);
+  });
+
+  it('never runs the program\'s own methods to show a value', () => {
+    const r = run(`class Counter:
+    def __init__(self):
+        self.n = 0
+    def __repr__(self):
+        self.n += 1
+        print("ran")
+        return "x"
+    def __lt__(self, other):
+        print("ran")
+        return True
+    __hash__ = object.__hash__
+c = Counter()
+held = [c, {"k": c}, {c, Counter()}]
+from collections import deque, defaultdict
+more = (deque([c]), defaultdict(list, a=[c]))
+print(c.n)`);
+    expect(r.ending).toEqual({ kind: 'finished' });
+    expect(r.output).toEqual(['0']);
+    expect(r.steps.at(-1)!.values.held!.text).toBe('[Counter(n=0), {\'k\': Counter(n=0)}, {Counter(n=0), Counter(n=0)}]');
+  });
+
+  it('shows everyday values the way Python does', () => {
+    const r = run(`from dataclasses import dataclass
+from enum import Enum, IntEnum
+from collections import namedtuple, Counter, OrderedDict, deque
+from decimal import Decimal
+import datetime
+class Color(Enum):
+    RED = 1
+class Size(IntEnum):
+    BIG = 2
+@dataclass
+class P:
+    x: int
+    y: str = "a"
+class S:
+    __slots__ = ("a",)
+    def __init__(self): self.a = 1
+Pair = namedtuple("Pair", "l r")
+v = [P(1), S(), Color.RED, Size.BIG, Pair(1, 2), Counter("aab"), OrderedDict(b=1, a=2)]
+w = [(1,), (), set(), {3, 1, 20}, frozenset({1}), {"b": 1, "a": 2}, deque([1]), Decimal("1.5"), datetime.date(2026, 1, 2), range(3), None, True, -1.5, b"x"]
+loop = []
+loop.append(loop)`);
+    expect(r.ending).toEqual({ kind: 'finished' });
+    const last = r.steps.at(-1)!.values;
+    expect(last.v!.text).toBe("[P(x=1, y='a'), S(a=1), Color.RED, Size.BIG, Pair(l=1, r=2), Counter({'a': 2, 'b': 1}), OrderedDict({'b': 1, 'a': 2})]");
+    expect(last.w!.text).toBe("[(1,), (), set(), {1, 3, 20}, frozenset({1}), {'b': 1, 'a': 2}, deque([1]), Decimal('1.5'), datetime.date(2026, 1, 2), range(0, 3), None, True, -1.5, b'x']");
+    expect(last.loop!.text).toBe('[[[[[...]]]]]');
   });
 
   it('shows a last line that has no line break', () => {
