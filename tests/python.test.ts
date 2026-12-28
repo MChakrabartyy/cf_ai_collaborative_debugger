@@ -17,6 +17,26 @@ const brief = (r: Recording) =>
   );
 
 describe('Python steps', () => {
+  it('reads objects without running what they define', () => {
+    const r = run(`seen = []
+def spy(name, value):
+    return property(lambda self: (seen.append(name), value)[1])
+class Meta(type):
+    __name__ = spy('name', 'X')
+    __mro__ = spy('mro', ())
+class C(metaclass=Meta):
+    __dict__ = spy('dict', {})
+    __class__ = spy('class', int)
+class D(dict):
+    __class__ = spy('class', int)
+c = C()
+d = D(a=1)
+print(seen)`);
+    expect(r.ending).toEqual({ kind: 'finished' });
+    expect(r.output).toEqual(['[]']);
+    expect(brief(r).at(-1)).toMatch(/c=C\(\) d=D\({'a': 1}\)/);
+  });
+
   it('runs a program as the main module', () => {
     const r = run(`from __future__ import annotations
 import pickle, sys

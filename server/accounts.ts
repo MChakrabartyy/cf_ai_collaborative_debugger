@@ -133,12 +133,12 @@ accounts.put('/me/rooms/:id', async (c) => {
     title: z.string().max(80),
     language: z.enum(['javascript', 'python']),
   }));
-  // The stronger link stays. The place of a role in 'watch edit owner' is its strength.
+  // The owner's link stays, because it can't be reset. Any other link gives way to the one that worked last.
   await c.env.DB.prepare(
     `INSERT INTO user_rooms (user_id, room_id, key, role, title, language, opened_at) VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (user_id, room_id) DO UPDATE SET
-       key = CASE WHEN instr('watch edit owner', user_rooms.role) > instr('watch edit owner', excluded.role) THEN user_rooms.key ELSE excluded.key END,
-       role = CASE WHEN instr('watch edit owner', user_rooms.role) > instr('watch edit owner', excluded.role) THEN user_rooms.role ELSE excluded.role END,
+       key = CASE WHEN user_rooms.role = 'owner' AND excluded.role <> 'owner' THEN user_rooms.key ELSE excluded.key END,
+       role = CASE WHEN user_rooms.role = 'owner' THEN 'owner' ELSE excluded.role END,
        title = excluded.title,
        language = excluded.language, opened_at = excluded.opened_at`,
   )

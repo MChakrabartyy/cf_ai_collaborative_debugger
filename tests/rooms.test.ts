@@ -202,7 +202,7 @@ describe('accounts', () => {
     expect((await put('https://elsewhere.example')).status).toBe(403);
     expect((await put()).status).toBe(204);
     await go('/api/me/rooms/abc', session, { method: 'PUT', body: JSON.stringify({ ...room, key: 'w'.repeat(22), role: 'watch' }) });
-    expect(await (await go('/api/me/rooms', session)).json()).toMatchObject([{ key: room.key, role: 'edit' }]);
+    expect(await (await go('/api/me/rooms', session)).json()).toMatchObject([{ key: 'w'.repeat(22), role: 'watch' }]);
     await go('/api/me/rooms/abc', session, { method: 'PUT', body: JSON.stringify({ ...room, key: 'o'.repeat(22), role: 'owner' }) });
     expect((await put()).status).toBe(204);
     expect(await (await go('/api/me/rooms', session)).json()).toMatchObject([{ key: 'o'.repeat(22), role: 'owner' }]);
