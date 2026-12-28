@@ -123,6 +123,23 @@ console.log(total(cart));`);
     }
   });
 
+  it('knows who asked a generator for its next value, each time', async () => {
+    const callers = async (last: string) => {
+      const r = await run(`function h() { return 1; }
+function* gen() { try { yield 1; yield 2; } finally { h(); } }
+const it = gen();
+function a() { it.next(); }
+function b() { return [${last}, h()]; }
+a();
+b();`);
+      return Object.values(r.calls!).filter((c) => c.fn === 'h').map((c) => r.calls![c.caller!]?.fn);
+    };
+    expect(await callers('it.next()')).toEqual(['b']);
+    expect(await callers('it.return(1)')).toEqual(['gen', 'b']);
+    expect(await callers('(() => { try { it.throw(1) } catch {} })()')).toEqual(['gen', 'b']);
+    expect(await callers('(it.next(), it.next())')).toEqual(['gen', 'b']);
+  });
+
   it('carries on after an error that the code catches', async () => {
     const r = await run('let ok = false;\ntry {\n  null.x;\n} catch (e) {\n  ok = true;\n}\nthrow new Error("later");');
     expect(r.steps.at(-1)?.values.ok?.text).toBe('true');

@@ -62,6 +62,25 @@ g.close()`);
     ]);
   });
 
+  it('shows objects that can be called, but not functions and classes', () => {
+    const r = run(`import functools
+class Counter:
+    n = 0
+    def __call__(self):
+        self.n += 1
+class Meta(type): pass
+class Made(metaclass=Meta): pass
+add = functools.partial(max, 1)
+count = Counter()
+count()
+same = count`);
+    const { values } = r.steps.at(-1)!;
+    expect(Object.keys(values)).toEqual(['count', 'same']);
+    expect(values.count).toMatchObject({ kind: 'object', text: 'Counter(n=1)' });
+    expect(values.count!.ref).toBe(values.same!.ref);
+    expect(r.steps.find((s) => s.fn === '__call__')!.values.self!.text).toBe('Counter(n=1)');
+  });
+
   it('never prints the program\'s own objects through a library object', () => {
     const r = run(`import collections, datetime, functools, itertools
 events = []

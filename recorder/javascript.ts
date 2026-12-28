@@ -92,6 +92,9 @@ class Frame {
   private line = 0;
   /** True once an await has given control away. Then nobody waits for this call to return. */
   private paused = false;
+  /** Who gets control back. For a generator that is whoever asked for the next value, each time anew. */
+  private back: Frame | null;
+  private yielded = false;
   readonly id: number;
   private readonly calledAt: number | null;
 
@@ -102,6 +105,7 @@ class Frame {
     private readonly caller: Frame | null,
   ) {
     this.id = run.frames++;
+    this.back = caller;
     this.calledAt = run.outside ? null : caller?.line || null;
   }
 
@@ -115,6 +119,8 @@ class Frame {
   }
 
   private resume(): void {
+    if (this.yielded) this.back = this.run.current;
+    this.yielded = false;
     this.run.current = this;
     this.run.outside = false;
   }
@@ -128,7 +134,8 @@ class Frame {
 
   /** Just before a yield, which always goes back to whoever asked for the value. */
   y<T>(value: T): T {
-    if (this.caller) this.run.current = this.caller;
+    if (this.back) this.run.current = this.back;
+    this.yielded = true;
     return value;
   }
 
@@ -203,8 +210,9 @@ class Frame {
   }
 
   exit(): void {
+    if (this.yielded) return; // Ended from outside, so that caller already has control.
     if (this.paused) this.run.leave();
-    else if (this.caller) this.run.current = this.caller;
+    else if (this.back) this.run.current = this.back;
   }
 
   /** A throw is a new start for an error, even if the program handled the same one before. */

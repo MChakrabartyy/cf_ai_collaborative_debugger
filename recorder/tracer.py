@@ -185,7 +185,8 @@ def kind_of(value):
         return "text"
     if is_a(value, (list, tuple, set, frozenset, range)):
         return "list"
-    if callable(value):
+    # An instance of the program's own class holds state worth seeing, even if it can be called.
+    if callable(value) and (is_a(value, type) or MODULE(type(value)) != "__main__"):
         return "function"
     return "object"
 
