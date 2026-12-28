@@ -133,8 +133,11 @@ class Frame {
   }
 
   private resume(): void {
-    if (this.yielded) {
-      this.yielded = false;
+    // An async generator can also carry on by itself, for a value that was asked for earlier.
+    const asked = this.yielded && !(this.paused && this.run.outside);
+    this.yielded = false;
+    if (asked) {
+      this.paused = false;
       const by = (this.back = this.run.current);
       const cause = this.causedBy(this.run.frames, by);
       if (cause.above !== this.cause.above || cause.line !== this.cause.line) {
@@ -161,8 +164,16 @@ class Frame {
     return value;
   }
 
+  /** Just before a yield in an async generator, which waits as an await does and is then asked as a generator is. */
+  wy<T>(value: T): T {
+    this.w(value);
+    this.yielded = true;
+    return value;
+  }
+
   /** Stands in for what a `yield*` or `for await` goes through, and gives control away at each of its pauses. */
-  d(inner: any, isAsync: boolean): unknown {
+  d(inner: any, pause: 'w' | 'y' | 'wy'): unknown {
+    const isAsync = pause !== 'y';
     let key: typeof Symbol.iterator | typeof Symbol.asyncIterator = Symbol.iterator;
     let make = isAsync ? inner?.[Symbol.asyncIterator] : null;
     if (make != null) key = Symbol.asyncIterator;
@@ -173,7 +184,7 @@ class Frame {
     const pass = (step: unknown) => (...args: unknown[]) => {
       this.resume();
       const result = (step as (...args: unknown[]) => any).apply(from, args);
-      if (isAsync) return this.w(result);
+      if (pause !== 'y') return this[pause](result);
       if (Object(result) !== result) return result;
       const done = isProxy(result) ? undefined : Object.getOwnPropertyDescriptor(result, 'done');
       if (done && 'value' in done) return done.value ? result : this.y(result);

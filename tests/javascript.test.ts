@@ -209,6 +209,28 @@ b();`);
     expect(await callers('(it.next(), it.next())')).toEqual(['gen', 'b']);
   });
 
+  it('knows who asked an async generator for its next value, each time', async () => {
+    const callers = async (body: string, last: string) => {
+      const r = await run(`function h() { return 1; }
+async function* gen() { ${body} }
+const it = gen();
+async function a() { await it.next(); }
+async function b() { return ${last}; }
+await a();
+await b();`);
+      expect(r.ending.kind).toBe('finished');
+      return Object.values(r.calls!).filter((c) => c.fn === 'h').map((c) => [r.calls![c.caller!]!.fn, r.calls![r.calls![c.caller!]!.caller!]?.fn]);
+    };
+    const inGen = ['gen', 'b'];
+    const inB = ['b', null];
+    for (const body of ['yield 1; h(); yield 2;', 'yield* [1]; h(); yield 2;', 'yield* (async function* () { yield 1; })(); h(); yield 2;', 'yield 1; await 0; h(); yield 2;']) {
+      expect(await callers(body, 'await it.next()'), body).toEqual([inGen]);
+    }
+    expect(await callers('yield 1; h(); yield 2;', '[it.next(), h()]')).toEqual([inGen, inB]);
+    expect(await callers('yield 1; yield 2; h();', 'await Promise.all([it.next(), it.next()])')).toEqual([inGen]);
+    expect(await callers('try { yield 1; } catch { h(); }', 'await it.throw(1)')).toEqual([inGen]);
+  });
+
   it('carries on after an error that the code catches', async () => {
     const r = await run('let ok = false;\ntry {\n  null.x;\n} catch (e) {\n  ok = true;\n}\nthrow new Error("later");');
     expect(r.steps.at(-1)?.values.ok?.text).toBe('true');

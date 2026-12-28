@@ -273,7 +273,7 @@ export function instrument(source: string): { code: string; me: string } {
         // A for await waits before each round, without a word in the code that says so.
         if (node.await) put(node.right.start, `${me}.d((`);
         visit(node.right, scope);
-        if (node.await) put(node.right.end, '),true)');
+        if (node.await) put(node.right.end, `),'w')`);
         const line = lineOf(node);
         return body(node.body, inner, `${me}.l=${line};${me}.s(${line},${seen(inner)},'loop');`, `;${me}.l=${line};`);
       }
@@ -343,13 +343,12 @@ export function instrument(source: string): { code: string; me: string } {
         if (node.delegate) {
           put(node.argument.start, `${me}.d((`);
           visit(node.argument, scope);
-          put(node.argument.end, `),${isAsync})`);
+          put(node.argument.end, `),${isAsync ? "'wy'" : "'y'"})`);
           put(node.end, ')');
           return;
         }
         // Both words have five letters. What follows may start with a bracket.
-        // An async generator also waits at a yield, so it gives control away as an await does.
-        put(node.start + 5, isAsync ? ` ${me}.w(` : ` ${me}.y(`);
+        put(node.start + 5, ` ${me}.${node.type === 'AwaitExpression' ? 'w' : isAsync ? 'wy' : 'y'}(`);
         visit(node.argument, scope);
         put(node.end, '))');
         return;
