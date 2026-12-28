@@ -93,7 +93,10 @@ class Shown(reprlib.Repr):
         if MODULE(kind) in ("collections", "types") and NAME(kind) in ("deque", "SimpleNamespace"):
             inner = self.repr1(list(x), level) if NAME(kind) == "deque" else self.fields(own_fields(x), level)
             return f"{NAME(kind)}({inner})"
-        return clip(object.__repr__(x) if holds_own(x) else repr(x), self.maxother)
+        if not may_hold_own(x):
+            return clip(repr(x), self.maxother)
+        fields = list(own_fields(x))
+        return clip(f"{NAME(kind)}({self.fields(fields, level)})" if fields else object.__repr__(x), self.maxother)
 
     def named(self, kind, base, text):
         return text if kind is base else f"{NAME(kind)}({text})"
@@ -119,12 +122,26 @@ def is_enum(x):
     return is_a(type(x), enum.EnumType) and "_name_" in own_dict(x)
 
 
-def holds_own(x):
-    """A library object that keeps the person's own objects would call their methods to print itself."""
-    try:
-        return any(MODULE(type(part)) == "__main__" for part in gc.get_referents(x) if part is not type(x))
-    except Exception:
-        return True
+# These print a name or an address, and never what they hold.
+SEALED = (type, types.ModuleType, types.FunctionType, types.CodeType, types.FrameType, types.GeneratorType, types.CoroutineType)
+
+
+def may_hold_own(x):
+    """A library object that keeps the person's own objects, at any depth, would call their methods to print itself."""
+    seen, queue = {id(x)}, [x]
+    while queue:
+        part = queue.pop()
+        if MODULE(type(part)) == "__main__":
+            return True
+        if is_a(part, SEALED):
+            continue
+        for inner in gc.get_referents(part):
+            if id(inner) not in seen:
+                seen.add(id(inner))
+                queue.append(inner)
+        if len(seen) > 500:
+            return True  # Too much to look through, so do not take the risk.
+    return False
 
 
 def own_fields(x):

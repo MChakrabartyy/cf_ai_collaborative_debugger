@@ -35,10 +35,10 @@ afterAll(() => {
   github?.close();
 });
 
-async function api<T>(path: string, { key, method, body }: { key?: string; method?: string; body?: unknown } = {}) {
+async function api<T>(path: string, { key, method, body, from }: { key?: string; method?: string; body?: unknown; from?: string } = {}) {
   const response = await fetch(server.url + path, {
     method: method ?? (body ? 'POST' : 'GET'),
-    headers: { ...(key ? { Authorization: `Bearer ${key}` } : {}), 'Content-Type': 'application/json' },
+    headers: { ...(key ? { Authorization: `Bearer ${key}` } : {}), ...(from ? { 'CF-Connecting-IP': from } : {}), 'Content-Type': 'application/json' },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
   const text = await response.text();
@@ -205,7 +205,9 @@ describe('runs, notes, changes and replays', () => {
     const room = await make();
     const send = (body: unknown) => api(`/api/rooms/${room.id}/runs`, { key: room.editKey, body });
     expect((await send({ by: 'A' })).status).toBe(400);
-    expect((await send({ by: 'A', output: ['x'.repeat(2_000_000)] })).status).toBe(413);
+    // The server answers before it has read everything, and may hang up while this is still sending.
+    const cut = () => ({ status: 'cut off' });
+    expect([413, 'cut off']).toContain((await send({ by: 'A', output: ['x'.repeat(2_000_000)] }).catch(cut)).status);
     // Without a length up front, reading stops soon after the limit.
     for (const path of ['/api/rooms', '/mcp']) {
       let sent = 0;
@@ -378,10 +380,12 @@ describe('protection', () => {
   it('leaves no replay behind when a room is deleted while one is saved', async () => {
     const ids: string[] = [];
     for (let i = 0; i < 12; i++) {
-      const room = await make({ title: `Deleted ${i}` });
+      // Another visitor, so that this does not use up the limits of the other tests.
+      const from = '192.0.2.7';
+      const room = (await api<CreatedRoom>('/api/rooms', { body: { title: `Deleted ${i}` }, from })).data;
       // A large run takes longer to save, which leaves more time to delete the room.
       const run = await runIn(room, `const text = "x".repeat(1900); for (let i = 0; i < 350; i++) console.log(text)`);
-      const share = api<{ id: string }>(`/api/rooms/${room.id}/runs/${run.id}/replay`, { key: room.editKey, method: 'POST' });
+      const share = api<{ id: string }>(`/api/rooms/${room.id}/runs/${run.id}/replay`, { key: room.editKey, method: 'POST', from });
       await new Promise((r) => setTimeout(r, i * 2));
       const gone = await api(`/api/rooms/${room.id}`, { key: room.ownerKey, method: 'DELETE' });
       expect(gone.status).toBe(204);
@@ -411,6 +415,7 @@ describe('protection', () => {
     const refused = answers.filter((a) => a.status === 429);
     expect(refused.length).toBeGreaterThan(5);
     expect(refused[0]!.data.error).toContain('Wait a moment');
+    expect((await api('/api/rooms', { body: {}, from: '192.0.2.8' })).status).toBe(201);
   });
   it('slows down a flood of wrong keys before it reaches a room', async () => {
     // The count starts again each minute, so stay inside one.

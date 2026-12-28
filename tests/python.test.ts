@@ -62,6 +62,26 @@ g.close()`);
     ]);
   });
 
+  it('never prints the program\'s own objects through a library object', () => {
+    const r = run(`import collections, datetime, functools, itertools
+events = []
+class C:
+    def __repr__(self):
+        events.append('read')
+        return 'C'
+a = collections.UserList([C()])
+b = collections.UserDict({'k': [[C()]]})
+c = itertools.chain([[C()]])
+d = collections.ChainMap({'k': C()})
+e = functools.partial(max, [C()])
+day = datetime.date(2026, 1, 2)
+print(events)`);
+    expect(r.output).toEqual(['[]']);
+    const { values } = r.steps.at(-1)!;
+    expect(values.a!.text).toBe('UserList(data=[C()])');
+    expect(values.day!.text).toBe('datetime.date(2026, 1, 2)');
+  });
+
   it('reads objects without running what they define', () => {
     const r = run(`seen = []
 def spy(name, value):
