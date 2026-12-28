@@ -350,19 +350,19 @@ describe('protection', () => {
       });
     expect(await open(editor.doc.clientID)).toBeNull();
     const watcher = (await open(77))!;
-    const say = (people: [number, unknown][], extra = 0) => {
+    const say = (people: [number, unknown][], extra = 0, from = watcher, clock = 1) => {
       const update = encoding.createEncoder();
       encoding.writeVarUint(update, people.length);
       for (const [client, state] of people) {
         encoding.writeVarUint(update, client);
-        encoding.writeVarUint(update, 1);
+        encoding.writeVarUint(update, clock);
         encoding.writeVarString(update, JSON.stringify(state));
       }
       const out = encoding.createEncoder();
       encoding.writeVarUint(out, 1);
       encoding.writeVarUint8Array(out, encoding.toUint8Array(update));
       if (extra) encoding.writeVarUint(out, extra);
-      watcher.send(encoding.toUint8Array(out));
+      from.send(encoding.toUint8Array(out));
     };
     const me = (name = 'W', color = '#112233') => ({ user: { name, color, colorLight: '#11223333' }, runId: null, step: 0 });
     say([[78, me()]]);
@@ -385,6 +385,20 @@ describe('protection', () => {
     for (let i = 0; i < 300; i++) again.send(new Uint8Array([1, 0]));
     await until(() => closed === 1008);
     await until(() => !editor.who.getStates().has(77));
+
+    // Watchers who move without pause reach the others about once a second, all in one message.
+    const listener = (await open(90))!;
+    listener.binaryType = 'arraybuffer';
+    const crowd = await Promise.all([91, 92, 93].map(async (n) => ({ n, s: (await open(n))! })));
+    let heard = 0;
+    listener.onmessage = (e) => (heard += Number(typeof e.data !== 'string' && new Uint8Array(e.data)[0] === 1));
+    for (let i = 0; i < 25; i++) {
+      for (const { n, s } of crowd) say([[n, { ...me(), step: i }]], 0, s, i + 1);
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    await until(() => [91, 92, 93].every((n) => editor.who.getStates().get(n)?.step === 24));
+    expect(heard).toBeLessThanOrEqual(5);
+    for (const { s } of [...crowd, { s: listener }]) s.close();
 
     // A page asks for the whole text once and sends no text of its own except a ping.
     const ends = async (client: number, frames: (string | Uint8Array<ArrayBuffer>)[]) => {

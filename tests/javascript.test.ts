@@ -25,6 +25,11 @@ console.log(f(), h(), k(0));`);
     expect([r.ending, r.output]).toEqual([{ kind: 'finished' }, ['late', 'later']]);
   });
 
+  it('records a variable called __proto__', async () => {
+    const r = await run('let __proto__ = { n: 1 };\n__proto__.n++;');
+    expect(structuredClone(r.steps).map((s) => Object.entries(s.values).map(([k, v]) => `${k} ${v.text}`))).toEqual([['__proto__ { n: 1 }'], ['__proto__ { n: 2 }']]);
+  });
+
   it('reads no more of an inner iterator\'s result than the language does', async () => {
     const source = `const seen = [];
 const spy = new Proxy({}, { get: (_, trap) => (...args) => { seen.push(trap + ' ' + String(args[1])); return Reflect[trap](...args); } });

@@ -103,7 +103,8 @@ export function instrument(source: string): { code: string; me: string } {
         usesThis = s.fn.usesThis;
       }
     }
-    const parts = names.map((n) => `${n}:()=>${n}`);
+    // In an object literal, only brackets make __proto__ a name like any other.
+    const parts = names.map((n) => `${n === '__proto__' ? '["__proto__"]' : n}:()=>${n}`);
     if (usesThis) parts.unshift('this:()=>this');
     return `{${parts.join(',')}}`;
   }

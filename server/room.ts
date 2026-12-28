@@ -24,6 +24,8 @@ const MAX_REPLAYS = 20;
 const KEEP_RUNS = 20;
 const MAX_DOC_BYTES = 1_500_000;
 const MESSAGES_PER_10_S = { owner: 600, edit: 600, watch: 200 };
+/** All watchers together cause one message each second, however many there are and however fast they move. */
+const WATCHERS_MS = 1_000;
 const DAY = 86_400_000;
 export const KEEP_DAYS = 90;
 
@@ -107,6 +109,10 @@ export class RoomObject extends DurableObject<Env> {
   private readonly sharing = new Set<Promise<unknown>>();
   private removing = false;
   private readonly traffic = new WeakMap<WebSocket, { since: number; count: number }>();
+  /** The newest place of each watcher who moved, until it is passed on. */
+  private readonly moved = new Map<number, Uint8Array>();
+  private passing: ReturnType<typeof setTimeout> | null = null;
+  private passedAt = 0;
   private unsaved: Uint8Array[] = [];
   private saving: ReturnType<typeof setTimeout> | null = null;
 
@@ -407,7 +413,10 @@ export class RoomObject extends DurableObject<Env> {
       const type = decoding.readVarUint(decoder);
       if (type === AWARENESS) {
         const update = decoding.readVarUint8Array(decoder);
-        if (!decoding.hasContent(decoder) && isOwnPresence(update, client)) this.relay(message, ws);
+        if (decoding.hasContent(decoder) || !isOwnPresence(update, client)) return;
+        if (role !== 'watch') return this.relay(message, ws);
+        this.moved.set(client, update);
+        this.passing ??= setTimeout(() => this.passOn(), Math.max(0, this.passedAt + WATCHERS_MS - Date.now()));
         return;
       }
       if (type !== SYNC) return;
@@ -434,6 +443,21 @@ export class RoomObject extends DurableObject<Env> {
     }
   }
 
+  private passOn(): void {
+    this.passing = null;
+    this.passedAt = Date.now();
+    if (this.moved.size === 0) return;
+    const all = encoding.createEncoder();
+    encoding.writeVarUint(all, this.moved.size);
+    // Each update is a count of one, in one byte, and then its entry.
+    for (const update of this.moved.values()) encoding.writeUint8Array(all, update.subarray(1));
+    this.moved.clear();
+    const out = encoding.createEncoder();
+    encoding.writeVarUint(out, AWARENESS);
+    encoding.writeVarUint8Array(out, encoding.toUint8Array(all));
+    this.relay(encoding.toUint8Array(out));
+  }
+
   /** Fast typing is far below this. It stops a script from using up the day's allowance. */
   private tooMany(ws: WebSocket, role: Role): boolean {
     const now = Date.now();
@@ -455,7 +479,10 @@ export class RoomObject extends DurableObject<Env> {
 
   private left(ws: WebSocket): void {
     const { client } = ws.deserializeAttachment() as Attachment;
-    if (!this.connected(client)) this.send({ type: 'left', client }, ws);
+    if (!this.connected(client)) {
+      this.moved.delete(client);
+      this.send({ type: 'left', client }, ws);
+    }
     if (this.unsaved.length > 0) this.save();
   }
 

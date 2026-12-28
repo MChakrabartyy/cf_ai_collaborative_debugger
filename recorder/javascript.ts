@@ -265,7 +265,7 @@ class Frame {
     if (run.steps.length >= MAX_STEPS) run.stop('steps');
     this.resume();
     this.list();
-    const values: Step['values'] = {};
+    const values: Step['values'] = Object.create(null);
     for (const name of Object.keys(readers)) {
       let value: unknown;
       try {
