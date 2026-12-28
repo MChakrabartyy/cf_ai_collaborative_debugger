@@ -55,12 +55,23 @@ function write(key: string, value: unknown): void {
   }
 }
 
+const STRENGTH = { watch: 0, edit: 1, owner: 2 };
 export const knownRooms = () => read<KnownRoom[]>(ROOMS, []);
 export function rememberRoom(room: KnownRoom): void {
-  // The owner's key is shown once. Opening a weaker link later must not lose it.
+  // Opening a weaker link later must not lose the stronger one. The owner's is shown only once.
   const known = knownRooms().find((r) => r.id === room.id);
-  if (known?.role === 'owner' && room.role !== 'owner') room = { ...room, key: known.key, role: 'owner' };
+  if (known && STRENGTH[known.role] > STRENGTH[room.role]) room = { ...room, key: known.key, role: known.role };
   write(ROOMS, [room, ...knownRooms().filter((r) => r.id !== room.id)].slice(0, 100));
+}
+/** This browser's rooms and the account's as one list. A room in both keeps its stronger link. */
+export function mergeRooms(here: KnownRoom[], saved: KnownRoom[]): KnownRoom[] {
+  const rooms = new Map(here.map((r) => [r.id, r]));
+  for (const s of saved) {
+    const h = rooms.get(s.id);
+    if (!h) rooms.set(s.id, s);
+    else if (STRENGTH[s.role] > STRENGTH[h.role]) rooms.set(s.id, { ...h, key: s.key, role: s.role });
+  }
+  return [...rooms.values()].sort((a, b) => b.openedAt - a.openedAt);
 }
 export const forgetRoom = (id: string) => write(ROOMS, knownRooms().filter((r) => r.id !== id));
 export const savedName = () => read<string>(NAME, '');

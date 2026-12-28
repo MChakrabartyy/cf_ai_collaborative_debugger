@@ -383,11 +383,14 @@ def record(source, max_steps, max_ms, max_bytes, max_text):
     out, err, ask = sys.stdout, sys.stderr, builtins.input
     sys.stdout = sys.stderr = recorder.printer
     builtins.input = no_input
-    scope = {"__name__": "__main__", "__builtins__": builtins}
+    # A real module, because pickle, dataclasses and others look a program's own names up in it.
+    main, before = types.ModuleType("__main__"), sys.modules.get("__main__")
+    main.__builtins__ = builtins
+    sys.modules["__main__"] = main
     try:
         sys.settrace(recorder.trace)
         try:
-            exec(code, scope)
+            exec(code, main.__dict__)
         finally:
             sys.settrace(None)
     except Stopped:
@@ -401,6 +404,10 @@ def record(source, max_steps, max_ms, max_bytes, max_text):
         ending = {"kind": "error", "message": message, "line": error_line(error)}
     finally:
         sys.stdout, sys.stderr, builtins.input = out, err, ask
+        if before is None:
+            sys.modules.pop("__main__", None)
+        else:
+            sys.modules["__main__"] = before
 
     if recorder.printer.close_line() and recorder.steps:
         # The last line had no line break, so the last step has not counted it yet.

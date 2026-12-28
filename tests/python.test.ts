@@ -17,6 +17,22 @@ const brief = (r: Recording) =>
   );
 
 describe('Python steps', () => {
+  it('runs a program as the main module', () => {
+    const r = run(`from __future__ import annotations
+import pickle, sys
+from dataclasses import dataclass, fields
+from typing import ClassVar
+@dataclass
+class C:
+    a: int
+    b: ClassVar[int] = 2
+print(pickle.loads(pickle.dumps(C(1))), [f.name for f in fields(C)])
+print(sys.modules['__main__'].C is C, __name__)`);
+    expect(r.ending).toEqual({ kind: 'finished' });
+    expect(r.output).toEqual(["C(a=1) ['a']", 'True __main__']);
+    expect(run('import sys\nprint(hasattr(sys.modules["__main__"], "C"))').output).toEqual(['False']);
+  });
+
   it('records the shared default list bug', () => {
     const r = run('def add(x, seen=[]):\n    seen.append(x)\n    return seen\n\na = add(1)\nb = add(2)\nprint(a, b)');
     expect(brief(r)).toEqual([

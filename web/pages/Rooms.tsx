@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, forgetRoom, knownRooms, type KnownRoom } from '../api';
+import { api, forgetRoom, knownRooms, mergeRooms, type KnownRoom } from '../api';
 import { Link, useTitle } from '../router';
 import { ago, languageName, Page, useMe } from '../ui';
 
@@ -10,10 +10,7 @@ export function Rooms() {
   const signedIn = !!me?.user;
   useEffect(() => {
     if (!signedIn) return;
-    api<KnownRoom[]>('/me/rooms').then((saved) => {
-      const here = knownRooms();
-      setRooms([...here, ...saved.filter((s) => !here.some((h) => h.id === s.id))].sort((a, b) => b.openedAt - a.openedAt));
-    }, () => {});
+    api<KnownRoom[]>('/me/rooms').then((saved) => setRooms(mergeRooms(knownRooms(), saved)), () => {});
   }, [signedIn]);
   const forget = (id: string) => {
     forgetRoom(id);
