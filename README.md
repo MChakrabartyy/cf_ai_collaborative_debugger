@@ -25,15 +25,14 @@ It runs one file, without packages, files, network or a web page. Assistants can
 
 ## How it works
 
-| Part | Where | Why |
-|---|---|---|
-| Recorder | `recorder/` | JavaScript is rewritten with [acorn](https://github.com/acornjs/acorn) so each statement reports its values. [Sucrase](https://github.com/alangpierce/sucrase) takes TypeScript's types out first. Python runs in [Pyodide](https://pyodide.org) with a trace function. |
-| Sandbox | `web/runner.ts`, `web/public/runner/` | Code runs in the browser of whoever pressed Run, inside a frame with its own empty origin and no network. It never runs on a server. |
-| Rooms | `server/room.ts` | One Cloudflare Durable Object per room, with its own SQLite. Typing is merged with [Yjs](https://yjs.dev). |
-| Checks | `shared/checks.ts` | Eleven rules that read recorded steps. |
-| MCP server | `server/mcp.ts` | Runs in a Durable Object, because the free plan gives an ordinary Worker 10 ms of work. |
-| Accounts and replays | `server/accounts.ts`, `migrations/` | Cloudflare D1. Accounts are optional and use GitHub. |
-| Website | `web/` | React and CodeMirror, built with Vite and served as static files. |
+<a href="docs/architecture/README.md"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture/map-dark.svg">
+  <img alt="Graph of the parts of CollabCode and the decisions behind them" src="docs/architecture/map-light.svg">
+</picture></a>
+
+Code runs in the browser of whoever pressed Run, in a sealed frame without network, and becomes a recording. A Cloudflare Durable Object holds each room, merges typing with [Yjs](https://yjs.dev) and hands the same recording to everyone.
+
+The [architecture notes](docs/architecture/README.md) have a page for each part, the [three main flows](docs/architecture/flows.md) step by step, [security](docs/architecture/security.md), and the decisions with what was rejected. The folder also opens as an [Obsidian](https://obsidian.md) vault.
 
 A room link looks like `/r/ID#k=KEY`. The key sits after the `#`, so browsers do not send it when they load the page. Each room has an owner key, an edit key and a watch key.
 

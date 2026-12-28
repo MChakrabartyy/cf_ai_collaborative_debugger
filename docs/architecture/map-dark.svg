@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 760" font-family="ui-sans-serif, system-ui, sans-serif" text-anchor="middle" role="img">
+<title>How the parts of CollabCode depend on each other</title>
+<desc>accounts-and-replays.md decisions/one-object-per-room.md; accounts-and-replays.md front-door.md; accounts-and-replays.md limits.md; accounts-and-replays.md room.md; ask-claude.md checks.md; ask-claude.md decisions/own-ai-key.md; ask-claude.md room.md; ask-claude.md security.md; ask-claude.md website.md; checks.md decisions/own-ai-key.md; checks.md mcp-server.md; checks.md recording.md; checks.md website.md; decisions/count-requests-ourselves.md limits.md; decisions/key-in-the-link.md room.md; decisions/key-in-the-link.md security.md; decisions/one-object-per-room.md room.md; decisions/own-ai-key.md mcp-server.md; decisions/record-once.md recorder.md; decisions/record-once.md recording.md; decisions/run-code-in-the-browser.md runner.md; flows.md front-door.md; flows.md limits.md; flows.md mcp-server.md; flows.md recorder.md; flows.md recording.md; flows.md room.md; flows.md runner.md; flows.md website.md; front-door.md limits.md; front-door.md mcp-server.md; front-door.md room.md; front-door.md security.md; limits.md room.md; limits.md security.md; mcp-server.md recording.md; mcp-server.md room.md; mcp-server.md security.md; recorder.md recording.md; recorder.md runner.md; recording.md room.md; recording.md runner.md; recording.md website.md; room.md security.md; room.md website.md; runner.md security.md; runner.md website.md</desc>
+<rect width="1200" height="760" rx="10" fill="#1e1e1e"/>
+<g stroke="#4a4a4a" stroke-width="1.2">
+<line x1="889" y1="186" x2="799" y2="50"/>
+<line x1="889" y1="186" x2="718" y2="221"/>
+<line x1="889" y1="186" x2="829" y2="329"/>
+<line x1="889" y1="186" x2="664" y2="327"/>
+<line x1="742" y1="520" x2="614" y2="652"/>
+<line x1="742" y1="520" x2="798" y2="660"/>
+<line x1="742" y1="520" x2="664" y2="327"/>
+<line x1="742" y1="520" x2="574" y2="244"/>
+<line x1="742" y1="520" x2="520" y2="534"/>
+<line x1="614" y1="652" x2="798" y2="660"/>
+<line x1="614" y1="652" x2="627" y2="453"/>
+<line x1="614" y1="652" x2="401" y2="501"/>
+<line x1="614" y1="652" x2="520" y2="534"/>
+<line x1="1070" y1="383" x2="829" y2="329"/>
+<line x1="495" y1="93" x2="664" y2="327"/>
+<line x1="495" y1="93" x2="574" y2="244"/>
+<line x1="799" y1="50" x2="664" y2="327"/>
+<line x1="798" y1="660" x2="627" y2="453"/>
+<line x1="194" y1="603" x2="241" y2="446"/>
+<line x1="194" y1="603" x2="401" y2="501"/>
+<line x1="130" y1="226" x2="339" y2="323"/>
+<line x1="498" y1="370" x2="718" y2="221"/>
+<line x1="498" y1="370" x2="829" y2="329"/>
+<line x1="498" y1="370" x2="627" y2="453"/>
+<line x1="498" y1="370" x2="241" y2="446"/>
+<line x1="498" y1="370" x2="401" y2="501"/>
+<line x1="498" y1="370" x2="664" y2="327"/>
+<line x1="498" y1="370" x2="339" y2="323"/>
+<line x1="498" y1="370" x2="520" y2="534"/>
+<line x1="718" y1="221" x2="829" y2="329"/>
+<line x1="718" y1="221" x2="627" y2="453"/>
+<line x1="718" y1="221" x2="664" y2="327"/>
+<line x1="718" y1="221" x2="574" y2="244"/>
+<line x1="829" y1="329" x2="664" y2="327"/>
+<line x1="829" y1="329" x2="574" y2="244"/>
+<line x1="627" y1="453" x2="401" y2="501"/>
+<line x1="627" y1="453" x2="664" y2="327"/>
+<line x1="627" y1="453" x2="574" y2="244"/>
+<line x1="241" y1="446" x2="401" y2="501"/>
+<line x1="241" y1="446" x2="339" y2="323"/>
+<line x1="401" y1="501" x2="664" y2="327"/>
+<line x1="401" y1="501" x2="339" y2="323"/>
+<line x1="401" y1="501" x2="520" y2="534"/>
+<line x1="664" y1="327" x2="574" y2="244"/>
+<line x1="664" y1="327" x2="520" y2="534"/>
+<line x1="339" y1="323" x2="574" y2="244"/>
+<line x1="339" y1="323" x2="520" y2="534"/>
+</g>
+<g fill="#dadada" stroke="#1e1e1e" stroke-width="4" paint-order="stroke" stroke-linejoin="round">
+<circle cx="889" cy="186" r="13.8" fill="#a88bfa"/><text x="889" y="219.8" font-size="17">Accounts and replays</text>
+<circle cx="742" cy="520" r="15.5" fill="#7fb4ff"/><text x="742" y="555.5" font-size="17">Ask Claude</text>
+<circle cx="614" cy="652" r="15.5" fill="#f2c55c"/><text x="614" y="687.5" font-size="17">Checks</text>
+<circle cx="1070" cy="383" r="8.7" fill="#8a8a8a"/><text x="1070" y="408.7" font-size="14">Count requests ourselves</text>
+<circle cx="495" cy="93" r="10.4" fill="#8a8a8a"/><text x="495" y="120.4" font-size="14">The key is in the link</text>
+<circle cx="799" cy="50" r="10.4" fill="#8a8a8a"/><text x="799" y="77.4" font-size="14">One Durable Object per room</text>
+<circle cx="798" cy="660" r="12.1" fill="#8a8a8a"/><text x="798" y="689.1" font-size="14">Visitors bring their own AI key</text>
+<circle cx="194" cy="603" r="10.4" fill="#8a8a8a"/><text x="194" y="630.4" font-size="14">Record once, replay for everyone</text>
+<circle cx="130" cy="226" r="8.7" fill="#8a8a8a"/><text x="130" y="251.7" font-size="14">Run code in the browser</text>
+<circle cx="498" cy="370" r="20.6" fill="#5fd0a5"/><text x="498" y="410.6" font-size="17">Flows</text>
+<circle cx="718" cy="221" r="17.2" fill="#a88bfa"/><text x="718" y="258.2" font-size="17">Front door</text>
+<circle cx="829" cy="329" r="17.2" fill="#a88bfa"/><text x="829" y="366.2" font-size="17">Limits</text>
+<circle cx="627" cy="453" r="18.9" fill="#a88bfa"/><text x="627" y="491.9" font-size="17">MCP server</text>
+<circle cx="241" cy="446" r="13.8" fill="#7fb4ff"/><text x="241" y="479.8" font-size="17">Recorder</text>
+<circle cx="401" cy="501" r="20.6" fill="#f2c55c"/><text x="401" y="541.6" font-size="17">Recording</text>
+<circle cx="664" cy="327" r="25.7" fill="#a88bfa"/><text x="664" y="372.7" font-size="17">Room</text>
+<circle cx="339" cy="323" r="17.2" fill="#7fb4ff"/><text x="339" y="360.2" font-size="17">Runner</text>
+<circle cx="574" cy="244" r="18.9" fill="#5fd0a5"/><text x="574" y="282.9" font-size="17">Security</text>
+<circle cx="520" cy="534" r="17.2" fill="#7fb4ff"/><text x="520" y="571.2" font-size="17">Website</text>
+<circle cx="230" cy="738" r="6" fill="#7fb4ff"/><text x="243" y="743" font-size="14" text-anchor="start">In the browser</text>
+<circle cx="400" cy="738" r="6" fill="#f2c55c"/><text x="413" y="743" font-size="14" text-anchor="start">Shared</text>
+<circle cx="570" cy="738" r="6" fill="#a88bfa"/><text x="583" y="743" font-size="14" text-anchor="start">On the server</text>
+<circle cx="740" cy="738" r="6" fill="#5fd0a5"/><text x="753" y="743" font-size="14" text-anchor="start">Across the parts</text>
+<circle cx="910" cy="738" r="6" fill="#8a8a8a"/><text x="923" y="743" font-size="14" text-anchor="start">Decision</text>
+</g>
+</svg>
