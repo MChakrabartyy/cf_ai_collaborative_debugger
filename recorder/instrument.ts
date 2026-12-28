@@ -112,6 +112,14 @@ export function instrument(source: string): { code: string; me: string } {
     put(node.end, `),${seen(scope)},'${event}')`);
   }
 
+  /** Something that runs away from the statement before it, such as the last part of a for loop. */
+  function onItsLine(node: Node, scope: Scope) {
+    if (!node) return;
+    put(node.start, `(${me}.l=${lineOf(node)},(`);
+    visit(node, scope);
+    put(node.end, '))');
+  }
+
   function statements(list: Node[], scope: Scope) {
     for (const node of list) collectLexical(node, scope.names);
     for (const node of list) statement(node, scope);
@@ -144,15 +152,16 @@ export function instrument(source: string): { code: string; me: string } {
   }
 
   /** The body of an if or a loop, which may not have braces yet. */
-  function body(node: Node, scope: Scope, first = '') {
+  function body(node: Node, scope: Scope, first = '', last = '') {
     if (node.type === 'BlockStatement') {
       put(node.start + 1, first);
-      const inner = child(scope);
-      return statements(node.body, inner);
+      statements(node.body, child(scope));
+      put(node.end - 1, last);
+      return;
     }
     put(node.start, `{${first}`);
     statement(node, child(scope));
-    put(node.end, '}');
+    put(node.end, `${last}}`);
   }
 
   function func(node: Node, scope: Scope, name: string) {
@@ -231,7 +240,7 @@ export function instrument(source: string): { code: string; me: string } {
         collectLexical(node.init, inner.names);
         visit(node.init, inner);
         if (node.test) passThrough(node.test, inner, 'test');
-        visit(node.update, inner);
+        onItsLine(node.update, inner);
         const line = lineOf(node);
         return body(node.body, inner, node.test ? '' : `${me}.s(${line},${seen(inner)},'loop');`);
       }
@@ -245,7 +254,7 @@ export function instrument(source: string): { code: string; me: string } {
         visit(node.right, scope);
         if (node.await) put(node.right.end, '),true)');
         const line = lineOf(node);
-        return body(node.body, inner, `${me}.l=${line};${me}.s(${line},${seen(inner)},'loop');`);
+        return body(node.body, inner, `${me}.l=${line};${me}.s(${line},${seen(inner)},'loop');`, `;${me}.l=${line};`);
       }
       case 'LabeledStatement': {
         let target = node.body;
@@ -259,7 +268,7 @@ export function instrument(source: string): { code: string; me: string } {
         const inner = child(scope);
         for (const c of node.cases) for (const s of c.consequent) collectLexical(s, inner.names);
         for (const c of node.cases) {
-          visit(c.test, inner);
+          onItsLine(c.test, inner);
           for (const s of c.consequent) statement(s, inner);
         }
         return;

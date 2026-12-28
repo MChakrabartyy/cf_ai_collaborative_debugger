@@ -103,6 +103,17 @@ console.log(total(cart));`);
     expect(r.steps.at(-1)?.line).toBe(4);
   });
 
+  it('names the line of a loop or case that failed, not the line before it', async () => {
+    const line = async (source: string) => {
+      const { ending } = await run(source);
+      return ending.kind === 'error' ? ending.line : ending;
+    };
+    expect(await line('for (let i = 0; i < 2; missing()) {\n  const x = 1;\n}')).toBe(1);
+    expect(await line('for (let i = 0; i < 2;\n  missing())\n  i;')).toBe(2);
+    expect(await line('for (const { a } of [{}, null]) {\n  const x = 1;\n}')).toBe(1);
+    expect(await line('switch (1) {\n  case 2: break;\n  case missing(): break;\n}')).toBe(3);
+  });
+
   it('names the last throw of an error that was handled before', async () => {
     const line = async (source: string) => {
       const { ending } = await run(source);
