@@ -25,6 +25,22 @@ console.log(f(), h(), k(0));`);
     expect([r.ending, r.output]).toEqual([{ kind: 'finished' }, ['late', 'later']]);
   });
 
+  it('reads no more of an inner iterator\'s result than the language does', async () => {
+    const source = `const seen = [];
+const spy = new Proxy({}, { get: (_, trap) => (...args) => { seen.push(trap + ' ' + String(args[1])); return Reflect[trap](...args); } });
+let n = 0;
+const inner = { [Symbol.iterator]() { return this; }, next: () => new Proxy({ value: 7, done: n++ > 0 }, spy) };
+function* g() { yield* inner; }
+const it = g();
+const first = it.next();
+const v = first.value;
+it.next();
+console.log(v, seen.join());`;
+    const plain: string[] = [];
+    new Function('console', source)({ log: (...args: unknown[]) => plain.push(args.join(' ')) });
+    expect((await run(source)).output).toEqual(plain);
+  });
+
   it('returns nothing from a bare return, whatever undefined means there', async () => {
     const r = await run('function f(undefined) { return; }\nfunction g() { if (true) return; let undefined; }\nconsole.log(f(1), g());');
     expect(r).toMatchObject({ ending: { kind: 'finished' }, output: ['undefined undefined'] });

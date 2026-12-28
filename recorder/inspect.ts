@@ -18,7 +18,8 @@ const typedLength = getter(Object.getPrototypeOf(Uint8Array.prototype), 'length'
  * program's own code, and nothing tells it from an object, so they are noted as they are made.
  */
 const targets = new WeakMap<object, object>();
-const noted = <T extends object>(proxy: T, target: object): T => {
+export const isProxy = (value: object) => targets.has(value);
+export const noted = <T extends object>(proxy: T, target: object): T => {
   targets.set(proxy, target);
   return proxy;
 };

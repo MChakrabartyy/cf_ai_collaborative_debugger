@@ -10,7 +10,7 @@ import {
   type StepEvent,
 } from '../shared/trace';
 import { transform } from 'sucrase';
-import { clip, NotedProxy, printed, record } from './inspect';
+import { clip, isProxy, noted, NotedProxy, printed, record } from './inspect';
 import { instrument, UnsupportedCode } from './instrument';
 
 type Readers = Record<string, () => unknown>;
@@ -175,20 +175,30 @@ class Frame {
       const result = (step as (...args: unknown[]) => any).apply(from, args);
       if (isAsync) return this.w(result);
       if (Object(result) !== result) return result;
-      const done = Object.getOwnPropertyDescriptor(result, 'done');
+      const done = isProxy(result) ? undefined : Object.getOwnPropertyDescriptor(result, 'done');
       if (done && 'value' in done) return done.value ? result : this.y(result);
       // Reading it here could run the program's own code once too often, so wait until it is read.
       let asked = false;
-      return new NativeProxy(result, {
-        get: (target, name) => {
-          const value = Reflect.get(target, name);
+      // It stands in front of an empty object, because a proxy also inspects what it stands in front of.
+      const handler: ProxyHandler<object> = {
+        get: (_, name) => {
+          const value = Reflect.get(result, name);
           if (name === 'done' && !asked) {
             asked = true;
             if (!value) this.y(value);
           }
           return value;
         },
-      });
+        set: (_, name, value) => Reflect.set(result, name, value),
+        has: (_, name) => Reflect.has(result, name),
+        ownKeys: () => Reflect.ownKeys(result),
+        getPrototypeOf: () => Reflect.getPrototypeOf(result),
+        getOwnPropertyDescriptor: (_, name) => Reflect.getOwnPropertyDescriptor(result, name),
+        defineProperty: (_, name, how) => Reflect.defineProperty(result, name, how),
+        deleteProperty: (_, name) => Reflect.deleteProperty(result, name),
+      };
+      const watched = new NativeProxy({}, handler);
+      return noted(watched, result);
     };
     const optional = (step: unknown) => (step == null ? undefined : pass(step));
     return {

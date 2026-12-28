@@ -59,7 +59,7 @@ const RunBody = z.object({
   output: z.array(z.string()),
   ending: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('finished') }),
-    z.object({ kind: z.literal('error'), message: z.string().max(1000), line: z.number().int().nullable() }),
+    z.object({ kind: z.literal('error'), message: z.string().max(1000), line: z.number().int().positive().nullable() }),
     z.object({ kind: z.literal('stopped'), reason: z.enum(['time', 'steps', 'size']) }),
   ]),
 });

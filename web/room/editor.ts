@@ -19,7 +19,7 @@ const runningLine = StateField.define<DecorationSet>({
     for (const effect of tr.effects) {
       if (!effect.is(setLine)) continue;
       const { value } = effect;
-      if (!value || value.line > tr.state.doc.lines) return Decoration.none;
+      if (!value || value.line < 1 || value.line > tr.state.doc.lines) return Decoration.none;
       const at = tr.state.doc.line(value.line).from;
       return Decoration.set(Decoration.line({ class: value.wrong ? 'cm-now cm-wrong' : 'cm-now' }).range(at));
     }
@@ -76,7 +76,7 @@ export function createEditor(parent: HTMLElement, live: LiveRoom, name: Language
   return {
     show(line, wrong) {
       const effects: StateEffect<unknown>[] = [setLine.of(line === null ? null : { line, wrong })];
-      if (line !== null && line <= view.state.doc.lines) {
+      if (line !== null && line >= 1 && line <= view.state.doc.lines) {
         effects.push(EditorView.scrollIntoView(view.state.doc.line(line).from, { y: 'nearest', yMargin: 60 }));
       }
       view.dispatch({ effects });

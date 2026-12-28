@@ -213,6 +213,8 @@ describe('runs, notes, changes and replays', () => {
     const room = await make();
     const send = (body: unknown) => api(`/api/rooms/${room.id}/runs`, { key: room.editKey, body });
     expect((await send({ by: 'A' })).status).toBe(400);
+    const failed = { ...(await recordJavaScript('x()')), by: 'A' };
+    expect((await send({ ...failed, ending: { kind: 'error', message: 'x', line: 0 } })).status).toBe(400);
     // The server answers before it has read everything, and may hang up while this is still sending.
     const cut = () => ({ status: 'cut off' });
     expect([413, 'cut off']).toContain((await send({ by: 'A', output: ['x'.repeat(2_000_000)] }).catch(cut)).status);
