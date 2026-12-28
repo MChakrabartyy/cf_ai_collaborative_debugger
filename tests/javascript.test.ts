@@ -107,6 +107,9 @@ console.log(total(cart));`);
     expect(await depths(`${h}function* g() { yield* [1, 2]; }\nconst it = g(); const xs = [it.next(), h(), it.next(), h(), it.next(), h()];`)).toEqual([1, 1, 1]);
     expect(await depths(`${h}function* a() { yield 1; }\nfunction* g() { yield* a(); }\nconst it = g(); const xs = [it.next(), h(), it.next(), h()];`)).toEqual([1, 1]);
     expect(await depths(`${h}function* g() { return [yield* [1], h()]; }\nconst xs = [...g()];`)).toEqual([2]);
+    for (const list of ['[1, 2]', '(async function* () { yield 1; yield 2; })()']) {
+      expect(await depths(`${h}async function f() { for await (const x of ${list}) { if (x === 2) break; } h(); }\nconst xs = [f(), h()]; await xs[0]; h();`)).toEqual([1, 2, 1]);
+    }
     for (const y of ['yield* [1]', 'yield 1', 'yield* (async function* () { yield 1; })()']) {
       expect(await depths(`${h}async function* g() { ${y}; }\nconst it = g(); const xs = [it.next(), h()]; await xs[0]; const ys = [it.next(), h()];`)).toEqual([1, 1]);
     }
@@ -147,6 +150,7 @@ describe('JavaScript that is hard to rewrite', () => {
     ['inner generator', 'function* a() { try { const x = yield 1; console.log(x); yield 2 } finally { console.log("closed") } return 3 }\nfunction* g() { const r = yield* a(); console.log(r); yield* "z" }\nconst it = g(); it.next(); it.next("in"); it.return(9);\nconsole.log([...g()])', ['in', 'closed', 'undefined', 'closed', '3', '[1, 2, "z"]']],
     ['inner generator that is told of an error', 'function* a() { try { yield 1 } catch (e) { yield e } }\nfunction* g() { yield* a() }\nconst it = g(); it.next();\nconsole.log(it.throw(5).value); function* n() { yield* 5 }\ntry { [...n()] } catch (e) { console.log(e instanceof TypeError) }', ['5', 'true']],
     ['async inner generator', 'async function* a() { yield 1; yield Promise.resolve(2) }\nasync function* g() { yield* a(); yield* [Promise.resolve(3)] }\nfor await (const x of g()) console.log(x)', ['1', '2', '3']],
+    ['for await', 'const it = { [Symbol.asyncIterator]() { let n = 0; return { next: async () => ({ value: ++n, done: n > 3 }), return: async () => { console.log("closed"); return {} } } } };\nfor await (const x of it) console.log(x);\nfor await (const x of it) { console.log(x); break }\nfor await (const x of [Promise.resolve(7)]) console.log(x);\ntry { for await (const x of 5) {} } catch (e) { console.log(e instanceof TypeError) }', ['1', '2', '3', '1', 'closed', '7', 'true']],
     ['class with fields, super and getters', 'class A { #n = 1; get n() { return this.#n } static make() { return new this() } }\nclass B extends A { constructor() { super(); this.m = 2 } }\nconst b = B.make()\nconsole.log(b.n + b.m)', ['3']],
     ['destructuring with defaults', 'const { a = 1, ...rest } = { b: 2 }; function f([x, y = x] = [5]) { return x + y }\nconsole.log(a, rest, f())', ['1 { b: 2 } 10']],
     ['shadowed names', 'const x = 1; { const x = 2; console.log(x) } const f = (x) => { { let x = 4; } return x }\nconsole.log(f(3), x)', ['2', '3 1']],

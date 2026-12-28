@@ -132,7 +132,7 @@ class Frame {
     return value;
   }
 
-  /** Passes a `yield*` on, and gives control away each time the inner one hands out a value. */
+  /** Stands in for what a `yield*` or `for await` goes through, and gives control away at each of its pauses. */
   d(inner: any, isAsync: boolean): unknown {
     let key: typeof Symbol.iterator | typeof Symbol.asyncIterator = Symbol.iterator;
     let make = isAsync ? inner?.[Symbol.asyncIterator] : null;

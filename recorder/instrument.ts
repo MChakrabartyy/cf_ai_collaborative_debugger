@@ -11,7 +11,7 @@ import { parse, type Comment } from 'acorn';
  *   __f.v(4, value, {...}, 'test')  a step that also passes a value through
  *   __f.n(g, 'name')              a function that had to be declared under another name
  *   __f.r(await __f.w(value))     a pause, so other calls are not taken for this one's
- *   __f.r(yield* __f.d(inner))    the same for each pause of an inner generator
+ *   __f.r(yield* __f.d(inner))    the same for each pause of an inner generator or a for await
  *   throw __f.t(error)            a new start for an error that was handled before
  */
 
@@ -240,7 +240,10 @@ export function instrument(source: string): { code: string; me: string } {
         const inner = child(scope);
         collectLexical(node.left, inner.names);
         visit(node.left, inner);
+        // A for await waits before each round, without a word in the code that says so.
+        if (node.await) put(node.right.start, `${me}.d((`);
         visit(node.right, scope);
+        if (node.await) put(node.right.end, '),true)');
         const line = lineOf(node);
         return body(node.body, inner, `${me}.l=${line};${me}.s(${line},${seen(inner)},'loop');`);
       }
