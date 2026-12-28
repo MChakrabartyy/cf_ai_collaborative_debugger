@@ -174,6 +174,17 @@ except BaseException as e:
     await page.context().close();
   });
 
+  it('shows each person where the other is typing', async () => {
+    const made = await room({ title: 'Cursors', source: 'console.log(1)' });
+    const [ana, ben] = [await person('Ana'), await person('Ben')];
+    for (const page of [ana, ben]) await page.goto(link(made));
+    await ben.locator('.cm-content').waitFor();
+    await ana.locator('.cm-content').click();
+    await ana.keyboard.type('x');
+    await ben.locator('.cm-ySelectionInfo', { hasText: 'Ana' }).waitFor({ state: 'attached' });
+    for (const page of [ana, ben]) await page.context().close();
+  });
+
   it('keeps the owner link when the owner opens a weaker one', async () => {
     const page = await person('Ana');
     const made = await room({ title: 'Kept', source: 'console.log(1)' });

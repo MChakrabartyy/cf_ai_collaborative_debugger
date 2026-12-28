@@ -10,6 +10,7 @@ import { MAX_SOURCE_LENGTH, MAX_STEPS, type Language, type Run } from '../shared
 import type { Env } from './env';
 import { callerOf, countReplayFor } from './limits';
 import { bearer, onError, randomId, readJson, Refusal } from './http';
+import { isOwnPresence } from './presence';
 
 const SYNC = 0;
 const AWARENESS = 1;
@@ -22,7 +23,9 @@ const MAX_NOTES = 500;
 const MAX_REPLAYS = 20;
 const KEEP_RUNS = 20;
 const MAX_DOC_BYTES = 1_500_000;
-const MESSAGES_PER_10_S = 600;
+const MESSAGES_PER_10_S = { owner: 600, edit: 600, watch: 200 };
+/** Asking for the whole text is needed once for each connection, so it counts as this many messages. */
+const WHOLE_TEXT = 20;
 const DAY = 86_400_000;
 export const KEEP_DAYS = 90;
 
@@ -77,7 +80,10 @@ const ChangeBody = z.object({
 
 interface Attachment {
   role: Role;
+  /** The number the others know this person by. */
   client: number;
+  /** Known only to the browser tab that picked the number, so nobody else can use it. */
+  tab: string;
 }
 
 export interface Seed {
@@ -332,13 +338,19 @@ export class RoomObject extends DurableObject<Env> {
 
   private join(request: Request, role: Role): Response {
     if (request.headers.get('Upgrade') !== 'websocket') throw new Refusal(426, 'This address is for live connections.');
-    if (this.ctx.getWebSockets().length >= MAX_CONNECTIONS) throw new Refusal(503, `This room is full. It holds ${MAX_CONNECTIONS} people.`);
-    const watching = () => this.ctx.getWebSockets().filter((ws) => (ws.deserializeAttachment() as Attachment | null)?.role === 'watch').length;
+    const query = new URL(request.url).searchParams;
+    const [client, tab] = [Number(query.get('client')), query.get('tab') ?? ''];
+    if (!Number.isInteger(client) || client < 1 || client > 0xffffffff || !/^[\w-]{16,64}$/.test(tab)) throw new Refusal(400, 'This is not a connection from a room.');
+    const before = this.connected(client);
+    if (before && (before.deserializeAttachment() as Attachment).tab !== tab) throw new Refusal(409, 'Someone else in the room has this number.');
+    // The same tab came back before its old connection was noticed to be dead.
+    before?.close(4000, 'replaced');
+    if (this.open().length >= MAX_CONNECTIONS) throw new Refusal(503, `This room is full. It holds ${MAX_CONNECTIONS} people.`);
+    const watching = () => this.open().filter((ws) => (ws.deserializeAttachment() as Attachment | null)?.role === 'watch').length;
     if (role === 'watch' && watching() >= MAX_WATCHING) throw new Refusal(503, `${MAX_WATCHING} people are watching this room, which is the most it takes.`);
-    const client = Number(new URL(request.url).searchParams.get('client')) || 0;
     const { 0: theirs, 1: ours } = new WebSocketPair();
     this.ctx.acceptWebSocket(ours);
-    ours.serializeAttachment({ role, client } satisfies Attachment);
+    ours.serializeAttachment({ role, client, tab } satisfies Attachment);
 
     const hello = encoding.createEncoder();
     encoding.writeVarUint(hello, SYNC);
@@ -352,17 +364,22 @@ export class RoomObject extends DurableObject<Env> {
   override webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void {
     if (typeof message === 'string') return;
     if (message.byteLength > MAX_MESSAGE_BYTES) return ws.close(1009, 'too large');
-    if (this.tooMany(ws)) return ws.close(1008, 'too many messages');
-    const { role } = ws.deserializeAttachment() as Attachment;
+    const { role, client } = ws.deserializeAttachment() as Attachment;
+    if (this.tooMany(ws, role)) return ws.close(1008, 'too many messages');
     try {
       const decoder = decoding.createDecoder(new Uint8Array(message));
       const type = decoding.readVarUint(decoder);
-      if (type === AWARENESS) return this.relay(message, ws);
+      if (type === AWARENESS) {
+        const update = decoding.readVarUint8Array(decoder);
+        if (!decoding.hasContent(decoder) && isOwnPresence(update, client)) this.relay(message, ws);
+        return;
+      }
       if (type !== SYNC) return;
 
       const doc = this.document();
       const step = decoding.readVarUint(decoder);
       if (step === sync.messageYjsSyncStep1) {
+        if (this.tooMany(ws, role, WHOLE_TEXT)) return ws.close(1008, 'too many messages');
         const reply = encoding.createEncoder();
         encoding.writeVarUint(reply, SYNC);
         sync.readSyncStep1(decoder, reply, doc);
@@ -378,12 +395,12 @@ export class RoomObject extends DurableObject<Env> {
   }
 
   /** Fast typing is far below this. It stops a script from using up the day's allowance. */
-  private tooMany(ws: WebSocket): boolean {
+  private tooMany(ws: WebSocket, role: Role, messages = 1): boolean {
     const now = Date.now();
-    const seen = this.traffic.get(ws);
-    if (!seen || now - seen.since > 10_000) this.traffic.set(ws, { since: now, count: 1 });
-    else seen.count++;
-    return (seen?.count ?? 0) > MESSAGES_PER_10_S;
+    let seen = this.traffic.get(ws);
+    if (!seen || now - seen.since > 10_000) this.traffic.set(ws, (seen = { since: now, count: 0 }));
+    seen.count += messages;
+    return seen.count > MESSAGES_PER_10_S[role];
   }
 
   override webSocketClose(ws: WebSocket): void {
@@ -398,8 +415,16 @@ export class RoomObject extends DurableObject<Env> {
 
   private left(ws: WebSocket): void {
     const { client } = ws.deserializeAttachment() as Attachment;
-    this.send({ type: 'left', client }, ws);
+    if (!this.connected(client)) this.send({ type: 'left', client }, ws);
     if (this.unsaved.length > 0) this.save();
+  }
+
+  private open(): WebSocket[] {
+    return this.ctx.getWebSockets().filter((ws) => ws.readyState === WebSocket.OPEN);
+  }
+
+  private connected(client: number): WebSocket | undefined {
+    return this.open().find((ws) => (ws.deserializeAttachment() as Attachment | null)?.client === client);
   }
 
   private send(event: LiveEvent, except?: WebSocket): void {

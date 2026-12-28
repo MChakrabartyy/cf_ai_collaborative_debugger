@@ -1,3 +1,4 @@
+import * as encoding from 'lib0/encoding';
 import { network } from '../server/network';
 import { createServer, type Server } from 'node:http';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
@@ -86,8 +87,9 @@ describe('rooms', () => {
   it('shows who is here and removes them when they leave', async () => {
     const room = await make();
     const [a, b] = [live(room), live(room, room.watchKey)];
-    a.who.setLocalState({ name: 'Ana' });
-    b.who.setLocalState({ name: 'Ben' });
+    const state = (name: string) => ({ user: { name, color: '#112233', colorLight: '#11223333' }, runId: null, step: 0 });
+    a.who.setLocalState(state('Ana'));
+    b.who.setLocalState(state('Ben'));
     await until(() => a.who.getStates().size === 2 && b.who.getStates().size === 2);
     b.close();
     await until(() => a.who.getStates().size === 1);
@@ -279,6 +281,56 @@ describe('protection', () => {
     await until(() => editor.synced);
     expect(watchers.filter((w) => w.synced).length).toBe(25);
     for (const w of [...watchers, editor]) w.close();
+  });
+  it('passes on what a watcher says only about themselves', async () => {
+    const room = await make();
+    const editor = live(room);
+    await until(() => editor.synced);
+    const tab = 'watcher-tab-12345';
+    const open = (client: number, name = tab) =>
+      new Promise<WebSocket | null>((ok) => {
+        const s = new WebSocket(`${server.url.replace('http', 'ws')}/api/rooms/${room.id}/live?client=${client}&tab=${name}`, ['collabcode', room.watchKey]);
+        s.onopen = () => ok(s);
+        s.onerror = () => ok(null);
+      });
+    expect(await open(editor.doc.clientID)).toBeNull();
+    const watcher = (await open(77))!;
+    const say = (people: [number, unknown][], extra = 0) => {
+      const update = encoding.createEncoder();
+      encoding.writeVarUint(update, people.length);
+      for (const [client, state] of people) {
+        encoding.writeVarUint(update, client);
+        encoding.writeVarUint(update, 1);
+        encoding.writeVarString(update, JSON.stringify(state));
+      }
+      const out = encoding.createEncoder();
+      encoding.writeVarUint(out, 1);
+      encoding.writeVarUint8Array(out, encoding.toUint8Array(update));
+      if (extra) encoding.writeVarUint(out, extra);
+      watcher.send(encoding.toUint8Array(out));
+    };
+    const me = (name = 'W', color = '#112233') => ({ user: { name, color, colorLight: '#11223333' }, runId: null, step: 0 });
+    say([[78, me()]]);
+    say([[77, me()], [78, me()]]);
+    say([[77, me('x'.repeat(5_000))]]);
+    say([[77, me('W', 'red;background:url(x)')]]);
+    say([[77, { ...me(), more: 'x' }]]);
+    say([[77, me('extra')]], 5);
+    say([[77, me('Real')]]);
+    await until(() => editor.who.getStates().has(77));
+    expect(editor.who.getStates().get(77)).toMatchObject({ user: { name: 'Real' } });
+    expect(editor.who.getStates().has(78)).toBe(false);
+
+    // The same tab may come back, and the others keep seeing it.
+    const again = (await open(77))!;
+    await until(() => watcher.readyState === WebSocket.CLOSED);
+    expect(editor.who.getStates().has(77)).toBe(true);
+    let closed = 0;
+    again.onclose = (e) => (closed = e.code);
+    for (let i = 0; i < 300; i++) again.send(new Uint8Array([1, 0]));
+    await until(() => closed === 1008);
+    await until(() => !editor.who.getStates().has(77));
+    editor.close();
   });
   it('gives one visitor only part of the replays for a day', async () => {
     const answers: number[] = [];
