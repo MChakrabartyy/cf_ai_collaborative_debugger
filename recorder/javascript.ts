@@ -145,7 +145,21 @@ class Frame {
       this.resume();
       const result = (step as (...args: unknown[]) => any).apply(from, args);
       if (isAsync) return this.w(result);
-      return Object(result).done ? result : this.y(result);
+      if (Object(result) !== result) return result;
+      const done = Object.getOwnPropertyDescriptor(result, 'done');
+      if (done && 'value' in done) return done.value ? result : this.y(result);
+      // Reading it here could run the program's own code once too often, so wait until it is read.
+      let asked = false;
+      return new Proxy(result, {
+        get: (target, name) => {
+          const value = Reflect.get(target, name);
+          if (name === 'done' && !asked) {
+            asked = true;
+            if (!value) this.y(value);
+          }
+          return value;
+        },
+      });
     };
     const optional = (step: unknown) => (step == null ? undefined : pass(step));
     return {
