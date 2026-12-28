@@ -14,10 +14,8 @@ import { createEditor, type Editor } from './editor';
 import { Share } from './Share';
 import { useRoom } from './useRoom';
 
-const keyFromLink = () => new URLSearchParams(location.hash.slice(1)).get('k') ?? '';
-
-export default function Room({ id }: { id: string }) {
-  const [key] = useState(keyFromLink);
+/** `link` is the key from the address. Another key is another way in, so the page starts again with it. */
+export default function Room({ id, link: key }: { id: string; link: string }) {
   const [name, setName] = useState(savedName);
   const me = useMe();
   const room = useRoom(id, key, name, !!me?.user);

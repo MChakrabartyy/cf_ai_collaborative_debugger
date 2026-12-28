@@ -17,6 +17,12 @@ const brief = (r: Recording) =>
   );
 
 describe('Python steps', () => {
+  it('shortens a very long function name', () => {
+    const name = 'f'.repeat(300);
+    const names = run(`def ${name}():\n    return 1\n${name}()`).steps.flatMap((s) => s.fn ?? []);
+    expect(names.map((n) => n.length)).toEqual([200]);
+  });
+
   it('keeps the step of a line on which something else came to its end', () => {
     const r = run(`class Two:
     def __init__(self): self.n = 0

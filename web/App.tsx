@@ -8,18 +8,19 @@ import { Practice } from './pages/Practice';
 import { ReplayPage } from './pages/Replay';
 import { Rooms } from './pages/Rooms';
 import { Status } from './pages/Status';
-import { usePath } from './router';
+import { useHash, usePath } from './router';
 
 // The editor is the heaviest part, so other pages load without it.
 const Room = lazy(() => import('./room/Room'));
 
 export function App() {
   const path = usePath().replace(/\/$/, '') || '/';
+  const key = new URLSearchParams(useHash()).get('k') ?? '';
   const room = path.match(/^\/r\/(\w{10})$/);
   if (room) {
     return (
       <Suspense fallback={<p className="loading">Opening the room…</p>}>
-        <Room key={room[1]} id={room[1]!} />
+        <Room key={`${room[1]} ${key}`} id={room[1]!} link={key} />
       </Suspense>
     );
   }

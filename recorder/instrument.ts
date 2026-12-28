@@ -1,4 +1,5 @@
 import { parse, type Comment } from 'acorn';
+import { clip } from './inspect';
 
 /**
  * Rewrites JavaScript so that it reports each step as it runs. The rewrite only
@@ -72,6 +73,8 @@ export function instrument(source: string): { code: string; me: string } {
   /** Names that a catch around this place gave to its error. */
   let caught: string[] = [];
   let isAsync = true;
+  /** The loops around this place, with the line to go back to if one asks for its next item on its own. */
+  let loops: { labels: string[]; line: number | null }[] = [];
 
   const top: Scope = { names: new Set(), parent: null, fn: { used: new Set(), usesThis: false } };
   collectVars(program, top.names);
@@ -140,6 +143,10 @@ export function instrument(source: string): { code: string; me: string } {
       case 'BreakStatement':
       case 'ContinueStatement':
         put(node.start, `${me}.l=${line};${me}.s(${line},${seen(scope)},'line');`);
+        if (node.type === 'ContinueStatement') {
+          const loop = loops.findLast((l) => !node.label || l.labels.includes(node.label.name));
+          if (loop?.line) put(node.start, `${me}.l=${loop.line};`);
+        }
         return;
     }
     if (node.directive) return;
@@ -165,10 +172,11 @@ export function instrument(source: string): { code: string; me: string } {
   }
 
   function func(node: Node, scope: Scope, name: string) {
-    const outer = isAsync;
+    const outer = { isAsync, loops };
     isAsync = node.async;
+    loops = [];
     funcBody(node, scope, name);
-    isAsync = outer;
+    ({ isAsync, loops } = outer);
   }
 
   function funcBody(node: Node, scope: Scope, name: string) {
@@ -178,7 +186,7 @@ export function instrument(source: string): { code: string; me: string } {
       collectPattern(param, inner.names);
       visit(param, scope);
     }
-    const open = `const ${me}c=${me};{const ${me}=${me}c.enter(${JSON.stringify(name)},${lineOf(node)});try{`;
+    const open = `const ${me}c=${me};{const ${me}=${me}c.enter(${JSON.stringify(clip(name))},${lineOf(node)});try{`;
     const close = `}catch(${me}e){throw ${me}.fail(${me}e)}finally{${me}.exit()}}`;
     if (node.body.type === 'BlockStatement') {
       collectVars(node.body, inner.names);
@@ -215,8 +223,20 @@ export function instrument(source: string): { code: string; me: string } {
     });
   }
 
+  function loop(node: Node, scope: Scope, labels: string[] = []) {
+    const asks = node.type === 'ForOfStatement' || node.type === 'ForInStatement';
+    loops.push({ labels, line: asks ? lineOf(node) : null });
+    parts(node, scope);
+    loops.pop();
+  }
+
   function visit(node: Node, scope: Scope, name = 'function'): void {
     if (!node) return;
+    if (LOOPS.has(node.type)) return loop(node, scope);
+    parts(node, scope, name);
+  }
+
+  function parts(node: Node, scope: Scope, name = 'function'): void {
     if (FUNCTIONS.has(node.type)) return func(node, scope, node.id?.name ?? name);
 
     switch (node.type) {
@@ -257,10 +277,11 @@ export function instrument(source: string): { code: string; me: string } {
         return body(node.body, inner, `${me}.l=${line};${me}.s(${line},${seen(inner)},'loop');`, `;${me}.l=${line};`);
       }
       case 'LabeledStatement': {
+        const names = [node.label.name];
         let target = node.body;
-        while (target.type === 'LabeledStatement') target = target.body;
+        for (; target.type === 'LabeledStatement'; target = target.body) names.push(target.label.name);
         // A continue needs its label directly on the loop, or on that loop's other labels.
-        if (LOOPS.has(target.type)) return visit(target, scope);
+        if (LOOPS.has(target.type)) return loop(target, scope, names);
         return body(target, scope);
       }
       case 'SwitchStatement': {
@@ -286,7 +307,13 @@ export function instrument(source: string): { code: string; me: string } {
           visit(node.handler.body, inner);
           caught = outer;
         }
-        return visit(node.finalizer, scope);
+        if (node.finalizer) {
+          // What was under way before it, such as an error, goes on after it.
+          put(node.finalizer.start + 1, `const ${me}l=${me}.l;`);
+          visit(node.finalizer, scope);
+          put(node.finalizer.end - 1, `;${me}.l=${me}l;`);
+        }
+        return;
       case 'ThrowStatement':
         // Throwing on what was just caught keeps the line it came from.
         if (caught.includes(node.argument.name)) return;

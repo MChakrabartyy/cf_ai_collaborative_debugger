@@ -201,6 +201,14 @@ describe('runs, notes, changes and replays', () => {
     other.close();
   });
 
+  it('saves a run of a function with a very long name', async () => {
+    const long = 'f'.repeat(300);
+    const recording = await recordJavaScript(`const x = { ${long}() { return h(); } };\nfunction h() { return 1; }\nfunction ${long}() {}\nx.${long}();`);
+    expect(recording.ending).toEqual({ kind: 'finished' });
+    const room = await make();
+    expect((await api(`/api/rooms/${room.id}/runs`, { key: room.editKey, body: { by: 'Noor', ...recording } })).status).toBe(201);
+  });
+
   it('refuses broken or oversized requests with a useful message', async () => {
     const room = await make();
     const send = (body: unknown) => api(`/api/rooms/${room.id}/runs`, { key: room.editKey, body });

@@ -2,13 +2,16 @@ import { useCallback, useEffect, useState } from 'react';
 import { endingText, type Replay } from '../../shared/api';
 import { api } from '../api';
 import { Listing, NoteList, Stepper, Tape, useArrowKeys, useSteps, Values } from '../player';
-import { go, Link, useTitle } from '../router';
+import { go, Link, useHash, useTitle } from '../router';
 import { ago, Header, OpenRoom } from '../ui';
+
+const stepIn = (hash: string) => Math.max(0, Number(hash.match(/step=(\d+)/)?.[1] ?? 1) - 1);
 
 export function ReplayPage({ id }: { id: string }) {
   const [replay, setReplay] = useState<Replay | null>(null);
   const [error, setError] = useState('');
-  const [at, setAt] = useState(() => Math.max(0, Number(location.hash.match(/step=(\d+)/)?.[1] ?? 1) - 1));
+  const [at, setAt] = useState(() => stepIn(location.hash));
+  const hash = useHash();
   useTitle(replay?.title ?? 'Replay');
   const steps = useSteps(replay?.run ?? null);
   const total = replay?.run.steps.length ?? 0;
@@ -17,6 +20,8 @@ export function ReplayPage({ id }: { id: string }) {
     go(`${location.pathname}#step=${i + 1}`, true);
   }, []);
   useArrowKeys(at, total, onStep);
+  // Someone may open a link to another step of this replay.
+  useEffect(() => setAt(total ? Math.min(stepIn(hash), total - 1) : stepIn(hash)), [hash, total]);
   useEffect(() => {
     api<Replay>(`/replays/${id}`).then((r) => {
       setReplay(r);

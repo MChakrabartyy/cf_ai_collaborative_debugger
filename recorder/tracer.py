@@ -373,7 +373,7 @@ class Recorder:
                 "id": self.count,
                 "line": None,
                 "raised": False,
-                "fn": frame.f_code.co_name.strip("<>") if above else None,
+                "fn": clip(frame.f_code.co_name.strip("<>"), 200) if above else None,
                 "cause": None,
                 "printed": 0,
                 "holds": {},

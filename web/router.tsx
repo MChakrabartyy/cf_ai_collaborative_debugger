@@ -3,6 +3,7 @@ import { useEffect, useSyncExternalStore, type AnchorHTMLAttributes } from 'reac
 const listeners = new Set<() => void>();
 const tell = () => listeners.forEach((l) => l());
 addEventListener('popstate', tell);
+addEventListener('hashchange', tell);
 
 export function go(to: string, replace = false): void {
   history[replace ? 'replaceState' : 'pushState'](null, '', to);
@@ -10,14 +11,13 @@ export function go(to: string, replace = false): void {
   if (!to.includes('#')) scrollTo(0, 0);
 }
 
-export const usePath = () =>
-  useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => location.pathname,
-  );
+const listen = (l: () => void) => {
+  listeners.add(l);
+  return () => listeners.delete(l);
+};
+export const usePath = () => useSyncExternalStore(listen, () => location.pathname);
+/** The part after #. A new link to the page that is already open changes only this, and the browser does not reload. */
+export const useHash = () => useSyncExternalStore(listen, () => location.hash.slice(1));
 
 export function Link({ href, ...rest }: AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) {
   return (

@@ -30,8 +30,12 @@ async function person(name: string, width = 1300): Promise<Page> {
   page.on('pageerror', (e) => problems.push(e.message));
   return page;
 }
+let visitors = 0;
 async function room(body: object): Promise<CreatedRoom> {
-  const r = await fetch(`${server.url}/api/rooms`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  // Each room comes from another visitor, since one may only make 20 a minute.
+  const headers = { 'Content-Type': 'application/json', 'CF-Connecting-IP': `192.0.2.${++visitors}` };
+  const r = await fetch(`${server.url}/api/rooms`, { method: 'POST', headers, body: JSON.stringify(body) });
+  expect(r.status).toBeLessThan(300);
   return r.json() as Promise<CreatedRoom>;
 }
 const link = (r: CreatedRoom, key = r.editKey) => `${server.url}/r/${r.id}#k=${key}`;
@@ -175,6 +179,17 @@ except BaseException as e:
     await page.context().close();
   });
 
+  it('uses a new link to the open room at once', async () => {
+    const made = await room({ title: 'Links', source: '1' });
+    const page = await person('Ana');
+    await page.goto(link(made, made.watchKey));
+    await page.getByText('JavaScript, watch only').waitFor();
+    await page.evaluate((to) => location.assign(to), link(made));
+    await page.getByRole('button', { name: 'Run', exact: true }).waitFor();
+    expect(await page.getByText('watch only').count()).toBe(0);
+    await page.context().close();
+  });
+
   it('stays on the newest run when an older one loads late', async () => {
     const made = await room({ title: 'Late', source: '1' });
     const post = async (source: string) => {
@@ -285,6 +300,8 @@ except BaseException as e:
     expect(await guest.content()).not.toContain('#k=');
     await guest.keyboard.press('ArrowRight');
     await guest.getByText('Step 7 of 10').waitFor();
+    await guest.evaluate((to) => location.assign(to), `${address}#step=3`);
+    await guest.getByText('Step 3 of 10').waitFor();
   });
 
   it('asks Claude with the visitor\'s own key, which never reaches our server or storage', async () => {

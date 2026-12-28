@@ -132,6 +132,10 @@ console.log(total(cart));`);
     expect(await line('for (let i = 0; i < 2; missing()) {\n  const x = 1;\n}')).toBe(1);
     expect(await line('for (let i = 0; i < 2;\n  missing())\n  i;')).toBe(2);
     expect(await line('for (const { a } of [{}, null]) {\n  const x = 1;\n}')).toBe(1);
+    expect(await line('for (const [x] of [[], null]) {\n  continue;\n}')).toBe(1);
+    expect(await line('let i = 0;\na: for (const [x] of [[], null]) {\n  for (const y of [1]) {\n    if (y)\n      continue a;\n  }\n}')).toBe(2);
+    expect(await line('for (const [x] of [[], null]) {\n  try { continue; }\n  finally {\n    i = 1;\n  }\n}\nvar i;')).toBe(1);
+    expect(await line('try {\n  missing();\n} finally {\n  const x = 1;\n}')).toBe(2);
     expect(await line('switch (1) {\n  case 2: break;\n  case missing(): break;\n}')).toBe(3);
   });
 
