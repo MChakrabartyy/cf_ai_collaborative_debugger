@@ -19,8 +19,7 @@ export function Status() {
   useEffect(load, []);
   const row = (name: string, part?: Part) => part && <li><span className={part.ok ? 'state good' : 'state bad'}>{part.ok ? 'Working' : 'Not working'}</span> {name} <span className="muted">answered in {part.ms} ms</span></li>;
   return (
-    <Page narrow>
-      <h1>{error ? 'No answer' : !health ? 'Checking…' : health.ok ? 'Everything is working' : 'Something is not working'}</h1>
+    <Page narrow title={error ? 'No answer' : !health ? 'Checking…' : health.ok ? 'Everything is working' : 'Something is not working'}>
       {error && <p role="alert">{error}</p>}
       {health && !error && (
         <>

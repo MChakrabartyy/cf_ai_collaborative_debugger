@@ -57,6 +57,8 @@ npm run bundle && npm test   # all tests, including a real browser
 npm run measure              # the numbers in docs/results.md
 ```
 
+How the pages should look, and why, is in [DESIGN.md](DESIGN.md).
+
 The browser tests need Chromium. Run `npx playwright install chromium` once, or set `CHROMIUM_PATH` to one you have.
 
 ## Put it online

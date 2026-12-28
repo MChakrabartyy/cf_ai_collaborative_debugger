@@ -1,12 +1,19 @@
 import { useState } from 'react';
 import type { Replay } from '../../shared/api';
+import { historyOf } from '../../shared/explain';
 import { PRACTICE } from '../../shared/practice';
 import demo from '../demo.json';
 import { Listing, Stepper, Tape, useSteps, Values } from '../player';
 import { Link, useTitle } from '../router';
 import { Footer, Header, OpenRoom } from '../ui';
+import { RoomForm } from './NewRoom';
+import { BugRows } from './Practice';
 
 const { run, notes } = demo as unknown as Replay;
+const PEOPLE = [{ name: 'Noor', line: 4, color: '#0b6b42' }, { name: 'Theo', line: 11, color: '#1f4fd8' }];
+const LIFE = historyOf(run.steps, 5, 'sum');
+/** The same words the MCP tool find_change uses. */
+const told = (v: { text: string; kind: string }) => `${v.text} (${v.kind})`;
 
 export function Home() {
   useTitle('');
@@ -15,28 +22,29 @@ export function Home() {
   const [at, setAt] = useState(breaks);
   const note = notes.find((n) => n.step === at);
   const wrong = steps.findings.some((f) => f.step === at);
+  const show = (step: number) => {
+    setAt(step);
+    document.getElementById('demo')?.scrollIntoView();
+  };
   return (
     <div className="home">
-      <div className="yellow">
-        <Header />
-        <main id="main">
+      <main id="main">
+        <div className="yellow">
+          <Header />
           <section className="hero">
             <h1>12 + 28 + 35 came out as 122835.</h1>
             <div>
-              <p>
-                Below is the real run. CollabCode kept all {run.steps.length} steps of it. Move through them and watch <code>sum</code> go
-                wrong, then do the same with your own code and someone you trust.
-              </p>
+              <p>This is the recording of that run. Step through it with someone and find where <code>sum</code> goes wrong.</p>
               <div className="actions">
-                <Link href="/new" className="button">Open a room</Link>
-                <OpenRoom room={{ practice: 'cart-total' }} className="button plain">Fix this one together</OpenRoom>
+                <OpenRoom room={{ practice: 'cart-total' }}>Fix this one together</OpenRoom>
+                <Link href="/new" className="button plain">Use your own code</Link>
               </div>
               <small>Free, and no account needed.</small>
             </div>
           </section>
-          <section className="demo" aria-label="A recorded run you can step through">
+          <section className="demo" id="demo" aria-label="A recorded run you can step through">
             <div className="demo-top">
-              <Listing source={run.source} line={run.steps[at]!.line} wrong={wrong} />
+              <Listing source={run.source} line={run.steps[at]!.line} wrong={wrong} people={PEOPLE} />
               <div className="demo-side">
                 <Values steps={steps} at={at} onStep={setAt} />
                 {note && <p className="demo-note"><strong>{note.author}</strong> {note.text}</p>}
@@ -47,83 +55,73 @@ export function Home() {
             <Stepper steps={steps} at={at} onStep={setAt} />
             <Tape steps={steps} at={at} onStep={setAt} notes={notes} />
           </section>
-        </main>
-      </div>
+        </div>
 
-      <section className="band split">
-        <h2>A debugger you can send as a link</h2>
-        <div className="prose">
-          <p>
-            Reading someone else's bug over a call means asking "what's in <code>sum</code> now?" again and again. Here the program runs once, in
-            the browser of whoever pressed Run. After that nobody has to run it again. Everyone looks at the same recording.
-          </p>
-          <p>
-            Pin a note to step 6 and it opens at step 6 for the next person. Suggest a change, and the code stays as it is until somebody
-            accepts it. Run it again and jump to the first step that came out differently.
-          </p>
-        </div>
-      </section>
-
-      <section className="band does">
-        <div>
-          <h2>What it does</h2>
-          <ul>
-            <li>Records JavaScript, TypeScript and Python line by line, up to 5,000 steps or 5 seconds</li>
-            <li>Merges typing from everyone in the room, also after a lost connection</li>
-            <li>Points at eleven common mistakes without any AI, such as a number turning into text</li>
-            <li>Shows every value a variable had, which call it was in, and when two names share one list</li>
-            <li>Shares a finished run as a page anyone can step through</li>
-            <li>Lets Claude and other assistants read the steps through MCP</li>
-          </ul>
-        </div>
-        <div>
-          <h2>What it does not do</h2>
-          <ul>
-            <li>Install packages, open files or reach the internet from your code</li>
-            <li>Debug a whole project. A room holds one file</li>
-            <li>Run HTML pages, React or anything else that needs a screen</li>
-            <li>Let an assistant run or change your code by itself</li>
-            <li>Keep rooms forever. An unused room is deleted after 90 days</li>
-          </ul>
-          <Link href="/limits">All the limits</Link>
-        </div>
-      </section>
-
-      <section className="band split">
-        <div>
-          <h2>Bugs to practice on</h2>
-          <p>{PRACTICE.length} small broken programs. Each says what it should print and tells you when you have fixed it.</p>
-          <Link href="/practice">See all of them</Link>
-        </div>
-        <ul className="bug-links">
-          {['free-shipping', 'shared-basket', 'missing-user', 'even-numbers'].map((slug) => {
-            const bug = PRACTICE.find((b) => b.slug === slug)!;
-            return (
-              <li key={slug}>
-                <OpenRoom room={{ practice: slug }} className="bug-link">
-                  <strong>{bug.title}</strong>
-                  <span>{bug.symptom}</span>
-                </OpenRoom>
+        <section className="band">
+          <h2>At step 6, <code>sum</code> stops being a number</h2>
+          <ol className="life">
+            {LIFE.map(({ step, value }) => (
+              <li key={step} className={value.kind === 'text' ? 'text' : ''} style={{ flexGrow: value.text.length + 2 }}>
+                <button type="button" onClick={() => show(step)}>
+                  <span>Step {step + 1}</span>
+                  <b>{value.text}</b>
+                  <span>{value.kind}</span>
+                </button>
               </li>
-            );
-          })}
-        </ul>
-      </section>
+            ))}
+          </ol>
+          <p className="aside">Click any variable in a run to see its whole life like this. Eleven built-in checks look for turns like step 6, without any AI.</p>
+        </section>
 
-      <section className="band split">
-        <div>
-          <h2>Bring your own Claude</h2>
-          <p>
-            Add CollabCode to Claude Code and give it a room link. It reads the recorded values instead of guessing, and its suggestions wait
-            for you. You can also ask Claude inside a room, with your own API key.
-          </p>
-          <Link href="/docs">API and MCP guide</Link>
-        </div>
-        <pre tabIndex={0}>{`claude mcp add --transport http collabcode ${location.origin}/mcp
+        <section className="band">
+          <h2>One person runs it. Everyone sees the same steps.</h2>
+          <figure className="shot">
+            <picture>
+              <source media="(max-width: 760px)" srcSet="/room-phone.webp" width="390" height="844" />
+              <img src="/room.webp" width="1360" height="850" loading="lazy" alt="A room with the cart program open. Noor and Theo are both in it. The strip at the bottom is on step 6, a note points at line 11, and a suggested change waits to be accepted." />
+            </picture>
+            <figcaption>A real room. Noor and Theo are example names.</figcaption>
+          </figure>
+          <div className="under-shot">
+            <p>Type at the same time, pin a note to a step, or follow someone through the run. If your connection drops, your typing is merged when it comes back.</p>
+            <p>A suggested change leaves the code alone until somebody accepts it. Run again and jump to the first step that came out differently.</p>
+          </div>
+        </section>
 
-> Read this room and tell me where total goes wrong:
-> ${location.origin}/r/…#k=…`}</pre>
-      </section>
+        <section className="ink">
+          <div className="band">
+            <h2>Give Claude the recording, not a guess</h2>
+            <div className="claude">
+              <div>
+                <p>Add the MCP server to Claude Code and paste a room link. It reads what each variable held. It cannot run or change your code.</p>
+                <Link href="/docs">API and MCP guide</Link>
+              </div>
+              <pre tabIndex={0}>{`$ claude mcp add --transport http collabcode ${location.origin}/mcp
+
+find_change  name: sum
+`}{LIFE.map(({ step, value }, i) => (
+                <span key={step} className={value.kind === 'text' ? 'hot' : ''}>{`step ${step + 1}, line ${run.steps[step]!.line}, in total: ${i ? `${told(LIFE[i - 1]!.value)} became ` : ''}${told(value)}\n`}</span>
+              ))}</pre>
+            </div>
+          </div>
+        </section>
+
+        <section className="band">
+          <h2>{PRACTICE.length} small programs that print the wrong thing</h2>
+          <BugRows slugs={['free-shipping', 'missing-user', 'shared-basket', 'even-numbers', 'exact-change']} />
+          <Link href="/practice">All practice bugs</Link>
+        </section>
+
+        <section className="yellow start">
+          <div className="band">
+            <div>
+              <h2>Now yours</h2>
+              <p>One file of JavaScript, TypeScript or Python. No packages, no internet, and a run stops after 5 seconds. <Link href="/limits">All the limits</Link></p>
+            </div>
+            <RoomForm />
+          </div>
+        </section>
+      </main>
       <Footer />
     </div>
   );

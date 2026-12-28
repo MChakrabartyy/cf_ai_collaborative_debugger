@@ -204,7 +204,7 @@ function EmptyRun({ run }: { run: Recording }) {
 }
 
 /** Code that cannot be edited, with the current line marked. */
-export function Listing({ source, line, wrong }: { source: string; line: number | null; wrong?: boolean }) {
+export function Listing({ source, line, wrong, people = [] }: { source: string; line: number | null; wrong?: boolean; people?: { name: string; line: number; color: string }[] }) {
   const current = useRef<HTMLLIElement>(null);
   useEffect(() => {
     const el = current.current;
@@ -216,7 +216,10 @@ export function Listing({ source, line, wrong }: { source: string; line: number 
   return (
     <ol className="listing" aria-label="Code">
       {source.replace(/\n$/, '').split('\n').map((text, i) => (
-        <li key={i} ref={i + 1 === line ? current : null} className={i + 1 === line ? (wrong ? 'now wrong' : 'now') : ''}>{text || ' '}</li>
+        <li key={i} ref={i + 1 === line ? current : null} className={i + 1 === line ? (wrong ? 'now wrong' : 'now') : ''}>
+          {text || ' '}
+          {people.filter((p) => p.line === i + 1).map((p) => <span key={p.name} className="caret" style={{ background: p.color }}>{p.name}</span>)}
+        </li>
       ))}
     </ol>
   );

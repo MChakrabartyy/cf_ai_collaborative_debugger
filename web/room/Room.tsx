@@ -8,7 +8,7 @@ import { Listing, NoteList, Stepper, Tape, useArrowKeys, useSteps, Values } from
 import type { Reply } from '../assistant';
 import { Link, useTitle } from '../router';
 import { preparePython, runCode } from '../runner';
-import { Header, useMe } from '../ui';
+import { Brand, Page, useMe } from '../ui';
 import { AskClaude } from './AskClaude';
 import { createEditor, type Editor } from './editor';
 import { Share } from './Share';
@@ -172,14 +172,10 @@ export default function Room({ id, link: key }: { id: string; link: string }) {
 
   if (room.error || room.gone === 'deleted') {
     return (
-      <>
-        <Header />
-        <main id="main" className="page narrow">
-          <h1>{room.gone ? 'This room was deleted' : 'This room will not open'}</h1>
-          <p>{room.gone ? 'Its owner deleted it, along with its runs and replays.' : room.error}</p>
-          <Link href="/new" className="button">Open a new room</Link>
-        </main>
-      </>
+      <Page narrow title={room.gone ? 'This room was deleted' : 'This room will not open'}>
+        <p>{room.gone ? 'Its owner deleted it, along with its runs and replays.' : room.error}</p>
+        <Link href="/new" className="button">Open a new room</Link>
+      </Page>
     );
   }
   if (!view) return <p className="loading">Opening the room…</p>;
@@ -194,7 +190,7 @@ export default function Room({ id, link: key }: { id: string; link: string }) {
   return (
     <div className="workspace">
       <header className="room-header">
-        <Link href="/" className="brand">CollabCode</Link>
+        <Brand />
         <Title title={view.title} canEdit={canEdit} onSave={(title) => call('', { method: 'PATCH', body: { title } }).catch(fail)} />
         <span className="grow" />
         <ul className="people" aria-label="People here">
@@ -312,19 +308,14 @@ export default function Room({ id, link: key }: { id: string; link: string }) {
 
 function Join({ title, watch, onJoin }: { title: string; watch: boolean; onJoin: (name: string) => void }) {
   return (
-    <>
-      <Header />
-      <main id="main" className="page narrow">
-        <h1>{title}</h1>
-        <p>{watch ? 'You can watch this room and step through its runs.' : 'You can type, run the code and leave notes in this room.'}</p>
+    <Page narrow title={title} lead={watch ? 'You can watch this room and step through its runs.' : 'You can type, run the code and leave notes in this room.'}>
         <form className="form" onSubmit={(e) => { e.preventDefault(); const n = String(new FormData(e.currentTarget).get('name')).trim(); if (n) onJoin(n); }}>
           <label>Your name <small>Shown to the others in the room.</small>
             <input name="name" required maxLength={40} autoFocus autoComplete="given-name" />
           </label>
           <button className="button">Join the room</button>
         </form>
-      </main>
-    </>
+    </Page>
   );
 }
 
