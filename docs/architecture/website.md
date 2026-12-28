@@ -4,7 +4,7 @@ Layer: browser
 
 Everything a person sees: the home page, the room with its editor and player, practice bugs, replays and the API docs. React and CodeMirror, built by Vite into static files that Cloudflare serves without starting the Worker.
 
-**Files:** `web/App.tsx`, `web/pages/`, `web/room/`, `web/player.tsx`, `web/live.ts`
+**Files:** `web/App.tsx`, `web/pages/`, `web/room/`, `web/ide.tsx` (the editor layout), `web/player.tsx`, `web/live.ts`
 
 **Talks to**
 - The [runner](runner.md), when somebody presses Run

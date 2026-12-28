@@ -43,6 +43,7 @@ const run = async (page: Page) => {
   await page.getByRole('button', { name: 'Run', exact: true }).click();
   await page.getByRole('button', { name: 'Run', exact: true }).waitFor();
 };
+const panel = (page: Page, name: string) => page.locator('.ide-panel-tabs').getByRole('button', { name }).click();
 /** Runs code and gives back everything it printed. */
 async function printed(source: string, language = 'javascript') {
   const page = await person('Ana');
@@ -50,6 +51,7 @@ async function printed(source: string, language = 'javascript') {
   await run(page);
   await page.locator('.cell').first().waitFor({ timeout: 40_000 });
   await page.getByRole('slider').press('End');
+  await panel(page, 'Output');
   const text = await page.locator('.output').innerText();
   const ending = await page.locator('.tape-head').innerText();
   await page.context().close();
@@ -64,15 +66,16 @@ describe('the site in a browser', { timeout: 60_000 }, () => {
     await ana.goto(link(made));
     await theo.goto(link(made));
     await run(ana);
-    await theo.getByText('sum was the number 12 and became the text "1228"', { exact: false }).first().waitFor();
+    await theo.getByRole('button', { name: 'A check flagged step 6' }).click();
+    await theo.getByText('sum was the number 12 and became the text "1228"', { exact: false }).waitFor();
 
     const colours = await ana.locator('.people .who').evaluateAll((dots) => dots.map((d) => (d as HTMLElement).style.background));
     expect(new Set(colours).size).toBe(2);
-    await theo.locator('.cell').nth(5).click();
-    await ana.getByRole('button', { name: 'Theo' }).click();
+    await ana.getByRole('button', { name: 'Follow Theo' }).click();
     await ana.getByText('Step 6 of 10').waitFor();
     await ana.getByLabel('Note on step 6').fill('The mug has a text price');
     await ana.getByRole('button', { name: 'Add note' }).click();
+    await panel(theo, 'Notes');
     await theo.getByText('The mug has a text price').waitFor();
 
     const change = { by: 'Claude', why: 'Make the price a number', find: 'price: "28"', replace: 'price: 28', kind: 'tool' };
@@ -94,10 +97,10 @@ describe('the site in a browser', { timeout: 60_000 }, () => {
     const life = page.getByRole('list', { name: 'Every value of sum' });
     await expect.poll(() => life.getByRole('button').allInnerTexts()).toEqual([expect.stringMatching(/0$/), expect.stringMatching(/1$/), expect.stringMatching(/3$/)]);
     expect(await values.innerText()).toContain('Same list as mine');
-    await page.getByText('Called from the main program, line 7').click();
+    await page.getByText('main program').click();
     expect(await page.getByRole('region', { name: 'Call stack' }).innerText()).toContain('[1, 2]');
     await life.getByRole('button').first().click();
-    await expect.poll(() => values.locator('h2').innerText()).toBe('sum is 0');
+    await expect.poll(() => page.locator('.said').innerText()).toBe('sum is 0');
     await page.context().close();
   });
 
@@ -174,7 +177,8 @@ except BaseException as e:
     for (const source of ['let x = 1;\nconsole.log("hello"), x.y.z;', 'console.log("hello"), x.y.z;']) {
       await page.goto(link(await room({ title: 'Fails', source })));
       await run(page);
-      await page.locator('.values .output', { hasText: 'hello' }).waitFor();
+      await panel(page, 'Output');
+      await page.locator('.output', { hasText: 'hello' }).waitFor();
     }
     await page.context().close();
   });
@@ -207,6 +211,7 @@ except BaseException as e:
     });
     await page.goto(link(made));
     await page.locator('.cm-content').waitFor();
+    await panel(page, 'Output');
     await post('console.log("new run")');
     await page.locator('.output', { hasText: 'new run' }).waitFor();
     const late = page.waitForResponse(`**/runs/${old.id}`);
@@ -277,6 +282,7 @@ except BaseException as e:
     await run(page);
     await page.locator('option', { hasText: 'Run 2' }).waitFor({ state: 'attached', timeout: 40_000 });
     await page.getByRole('slider').press('End').catch(() => {});
+    await panel(page, 'Output');
     await expect.poll(() => page.locator('.output').innerText()).toBe('back');
   });
 
@@ -345,28 +351,61 @@ except BaseException as e:
     expect(JSON.stringify(await page.context().storageState())).not.toContain('sk-ant');
   });
 
-  it('opens the starter program from the home page, and it is broken as it says', async () => {
+  it('opens the starter program, and it is broken as it says', async () => {
     for (const [language, output] of [['JavaScript or TypeScript', '0453025 minutes'], ['Python', '25 minutes']] as const) {
       const page = await person('Ana');
       await page.goto(server.url);
+      await page.getByRole('link', { name: 'Open a room' }).first().click();
       await page.getByRole('radio', { name: language }).check();
       await page.getByRole('button', { name: 'Open this in a room' }).click();
       await page.getByRole('button', { name: 'Run', exact: true }).click();
       await page.locator('.cell').last().click({ timeout: 40_000 });
+      await panel(page, 'Output');
       await expect.poll(() => page.locator('.output').innerText()).toBe(output);
+      await page.context().close();
     }
   });
 
-  it('answers a press, and jumps the demo from a value to its step', async () => {
+  it('plays the example on the home page, and the fix in it is a real run', async () => {
+    for (const width of [1300, 390]) {
+      const page = await person('Ana', width);
+      await page.goto(server.url);
+      const next = page.getByRole('button', { name: 'Next step' });
+      await next.hover();
+      await page.mouse.down();
+      await expect.poll(() => next.evaluate((el) => 'press' in el.dataset && Number(getComputedStyle(el).scale) < 1)).toBe(true);
+      await page.mouse.up();
+      await page.getByText('Step 7 of 10').waitFor();
+      if (width < 700) await panel(page, 'Notes');
+      await page.getByRole('button', { name: 'Accept' }).click();
+      await page.getByRole('button', { name: 'Last step' }).click();
+      await panel(page, 'Output');
+      expect(await page.locator('.output').innerText()).toBe('75');
+      await page.context().close();
+    }
+  });
+
+  it('opens each side panel, and shows the code as an older run had it', async () => {
     const page = await person('Ana');
-    await page.goto(server.url);
-    const value = page.locator('.life button').last();
-    await value.hover();
-    await page.mouse.down();
-    await expect.poll(() => value.evaluate((el) => 'press' in el.dataset && Number(getComputedStyle(el).scale) < 1)).toBe(true);
-    await page.mouse.up();
-    await expect.poll(() => value.evaluate((el) => 'press' in el.dataset)).toBe(false);
-    expect(await page.locator('.demo .values h2').innerText()).toBe('sum became "122835"');
+    await page.goto(link(await room({ source: 'const a = 1;\nconsole.log(a);' })));
+    await run(page);
+    await page.locator('.cell').first().waitFor();
+    await page.locator('.cm-content').click();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('\nconst b = 2;');
+    await page.getByRole('button', { name: 'As it was in run 1' }).click();
+    expect(await page.locator('.listing').innerText()).not.toContain('const b');
+    await page.getByRole('button', { name: 'main.js' }).click();
+    expect(await page.locator('.cm-content').innerText()).toContain('const b');
+    await run(page);
+    await page.getByRole('button', { name: 'Runs', exact: true }).click();
+    await page.getByRole('region', { name: 'Runs' }).getByRole('button', { name: /Run 1/ }).click();
+    await page.getByRole('button', { name: 'As it was in run 1' }).waitFor();
+    await page.getByRole('button', { name: /^Live, 1 person/ }).click();
+    await page.getByText('Nobody else is here.').waitFor();
+    await page.getByRole('button', { name: 'Notes', exact: true }).click();
+    expect(await page.getByLabel('Note on step 1').count()).toBe(0);
+    await page.context().close();
   });
 
   it('opens every page on a phone and a laptop without errors or sideways scrolling', async () => {

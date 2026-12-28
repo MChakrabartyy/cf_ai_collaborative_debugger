@@ -12,53 +12,64 @@ export const Mark = () => (
     <rect x="20" y="4" width="8" height="16" rx="1.5" fill="currentColor" />
   </svg>
 );
-export const Brand = () => <Link href="/" className="brand"><Mark />CollabCode</Link>;
+/** The grid squares that are lit in a hero: column, row, strength. */
+const SQUARES = [[5, 4, 0.05], [3, 6, 0.05], [6, 9, 0.05], [2, 11, 0.05], [8, 11, 0.06], [19, 2, 0.08], [28, 4, 0.14], [30, 6, 0.14], [26, 8, 0.14], [21, 11, 0.14], [16, 13, 0.1]] as const;
 
-export function Page({ title, lead, children, narrow }: { title: string; lead?: ReactNode; children: ReactNode; narrow?: boolean }) {
+/** The panel at the top of every page, with the menu in it. */
+export function Hero({ children, small }: { children: ReactNode; small?: boolean }) {
   return (
-    <>
-      <div className="yellow">
-        <Header />
-        <div className="page-head">
-          <h1>{title}</h1>
-          {lead && <p className="lead">{lead}</p>}
-        </div>
-      </div>
-      <main id="main" className={narrow ? 'page narrow' : 'page'}>{children}</main>
-      <Footer />
-    </>
+    <div className={small ? 'hero small' : 'hero'}>
+      <svg className="hero-grid" aria-hidden="true">
+        <defs><pattern id="g" width="36" height="36" patternUnits="userSpaceOnUse"><path d="M36 0H0V36" fill="none" stroke="#fff" strokeOpacity=".055" /></pattern></defs>
+        <rect width="100%" height="100%" fill="url(#g)" />
+        {SQUARES.map(([x, y, o]) => <rect key={`${x} ${y}`} x={x * 36} y={y * 36} width="36" height="36" fill="#fff" fillOpacity={o} />)}
+      </svg>
+      <Header />
+      <div className="hero-text">{children}</div>
+    </div>
   );
 }
 
-export function Header() {
-  const me = useMe();
+function Header() {
+  const [menu, setMenu] = useState(false);
+  const links = (
+    <>
+      <Link href="/#features">Features</Link>
+      <Link href="/practice">Practice bugs</Link>
+      <Link href="/docs">API and MCP</Link>
+      <Link href="/rooms">My rooms</Link>
+      <Link href="/#questions">Questions</Link>
+    </>
+  );
   return (
-    <header className="site-header">
-      <a className="skip" href="#main">Skip to content</a>
-      <Brand />
-      <nav aria-label="Main">
-        <Link href="/practice">Practice bugs</Link>
-        <Link href="/docs">API and MCP</Link>
-        <Link href="/rooms">{me?.user ? `${me.user.name ?? me.user.login}'s rooms` : 'My rooms'}</Link>
-        <Link href="/new" className="button small">Open a room</Link>
-      </nav>
+    <header className="top">
+      <a className="skip" href="#content">Skip to content</a>
+      <Link href="/" className="name"><Mark />CollabCode</Link>
+      <nav aria-label="Main">{links}</nav>
+      <Link href="/new" className="button small">Open a room</Link>
+      <button type="button" className="burger" aria-expanded={menu} aria-label="Menu" onClick={() => setMenu(!menu)}><i /><i /><i /></button>
+      {menu && <nav className="sheet" aria-label="Menu" onClick={() => setMenu(false)}>{links}<Link href="/new" className="button">Open a room</Link></nav>}
     </header>
   );
 }
 
 export function Footer() {
   return (
-    <div className="yellow">
-      <footer className="site-footer">
-        <span>CollabCode is made by Brishti.</span>
-        <nav aria-label="More">
-          <Link href="/limits">What it does not do</Link>
-          <Link href="/privacy">Privacy</Link>
-          <Link href="/status">Status</Link>
-          <Link href="/account">Account</Link>
-          <a href={REPO}>Source code</a>
-        </nav>
-      </footer>
+    <footer className="foot">
+      <div><strong>CollabCode</strong><p>Step through a bug together.</p><small>Made by Brishti</small></div>
+      <nav aria-label="Product"><h3>Product</h3><Link href="/new">Open a room</Link><Link href="/practice">Practice bugs</Link><Link href="/rooms">My rooms</Link></nav>
+      <nav aria-label="Build"><h3>Build</h3><Link href="/docs">API and MCP</Link><a href={REPO}>Source code</a><Link href="/status">Status</Link></nav>
+      <nav aria-label="Fine print"><h3>Fine print</h3><Link href="/limits">What it does not do</Link><Link href="/privacy">Privacy</Link><Link href="/account">Account</Link></nav>
+    </footer>
+  );
+}
+
+export function Page({ title, lead, children, narrow }: { title: string; lead?: ReactNode; children: ReactNode; narrow?: boolean }) {
+  return (
+    <div className="site">
+      <Hero small><h1>{title}</h1>{lead && <p>{lead}</p>}</Hero>
+      <main id="content" className={narrow ? 'page narrow' : 'page'}>{children}</main>
+      <Footer />
     </div>
   );
 }

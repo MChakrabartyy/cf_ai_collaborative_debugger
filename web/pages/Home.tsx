@@ -1,21 +1,24 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Replay } from '../../shared/api';
+import { endingText, type Replay } from '../../shared/api';
 import { historyOf } from '../../shared/explain';
 import demo from '../demo.json';
-import { Code, Ide } from '../ide';
-import { useSteps } from '../player';
-import { Link, useTitle } from '../router';
-import { OpenRoom, REPO } from '../ui';
+import { check } from '../../shared/checks';
+import type { Run } from '../../shared/trace';
+import { Code } from '../code';
+import { Ide } from '../ide';
+import { inlineValues, Listing, NoteList, useSteps } from '../player';
+import { Link, useHash, useTitle } from '../router';
+import { SAMPLE } from '../sample';
+import { Footer, Hero, OpenRoom, REPO } from '../ui';
 
-const { run, notes } = demo as unknown as Replay;
-const PEOPLE = [{ name: 'Noor', line: 4, color: '#2b8f78' }, { name: 'Theo', line: 11, color: '#8d63d6' }];
+const { run, notes, fixed } = demo as unknown as Replay & { fixed: Run };
+const FINDING = check(run)[0]!;
+const BROKEN_AT = FINDING.step;
+const PEOPLE = [{ name: 'Noor', line: 4, color: '#1d8558' }, { name: 'Theo', line: 11, color: '#9350cf' }];
 const LINES = run.source.split('\n');
 const LIFE = historyOf(run.steps, 5, 'sum');
 const LIT = [[1, '0'], [3, '12'], [8, '"1228"'], [16, '"122835"']] as const;
 const TOOLS = [['read_steps', 'Reads'], ['find_change', 'Reads'], ['read_room', 'Reads'], ['add_note', 'Writes'], ['propose_change', 'Asks first'], ['open_room', 'Writes']] as const;
-/** The grid squares that are lit in the hero: column, row, strength. */
-const SQUARES = [[5, 4, 0.05], [3, 6, 0.05], [6, 9, 0.05], [2, 11, 0.05], [8, 11, 0.06], [19, 2, 0.08], [28, 4, 0.14], [30, 6, 0.14], [26, 8, 0.14], [21, 11, 0.14], [16, 13, 0.1]] as const;
-
 /** Fades in once, when it is reached. */
 function Reveal({ children, className = '', as: Tag = 'section', id }: { children: ReactNode; className?: string; as?: 'section' | 'div'; id?: string }) {
   const ref = useRef<HTMLElement>(null);
@@ -57,41 +60,17 @@ const FAQ: [string, ReactNode][] = [
 
 export function Home() {
   useTitle('');
-  const steps = useSteps(run)!;
-  const [at, setAt] = useState(steps.findings[0]!.step);
-  const [menu, setMenu] = useState(false);
-  const links = (
-    <>
-      <a href="#features" onClick={() => setMenu(false)}>Features</a>
-      <Link href="/practice">Practice bugs</Link>
-      <Link href="/docs">API and MCP</Link>
-      <a href="#questions" onClick={() => setMenu(false)}>Questions</a>
-    </>
-  );
+  const hash = useHash();
+  useEffect(() => { if (hash) document.getElementById(hash)?.scrollIntoView(); }, [hash]);
   return (
-    <div className="home">
-      <main id="main">
-        <div className="hero">
-          <svg className="hero-grid" aria-hidden="true">
-            <defs><pattern id="g" width="36" height="36" patternUnits="userSpaceOnUse"><path d="M36 0H0V36" fill="none" stroke="#fff" strokeOpacity=".055" /></pattern></defs>
-            <rect width="100%" height="100%" fill="url(#g)" />
-            {SQUARES.map(([x, y, o]) => <rect key={`${x} ${y}`} x={x * 36} y={y * 36} width="36" height="36" fill="#fff" fillOpacity={o} />)}
-          </svg>
-          <header className="top">
-            <a className="skip" href="#features">Skip to content</a>
-            <Link href="/" className="name">CollabCode</Link>
-            <nav aria-label="Main">{links}</nav>
-            <Link href="/new" className="button small">Open a room</Link>
-            <button type="button" className="burger" aria-expanded={menu} aria-label="Menu" onClick={() => setMenu(!menu)}><i /><i /><i /></button>
-            {menu && <nav className="sheet" aria-label="Menu">{links}<Link href="/new" className="button">Open a room</Link></nav>}
-          </header>
-          <div className="hero-text">
-            <h1>Find the step where your code went wrong</h1>
-            <p>Run a program once. CollabCode records every step, so everyone in the room can walk through the same run and see what each variable held.</p>
-            <OpenRoom room={{ practice: 'cart-total' }}>Try it on a real bug</OpenRoom>
-          </div>
-        </div>
-        <div className="frame"><Ide steps={steps} at={at} onStep={setAt} file="cart-total.js" title="The cart total is 122835" people={PEOPLE} notes={notes} /></div>
+    <div className="site home">
+      <Hero>
+        <h1>Find the step where your code went wrong</h1>
+        <p>Run a program once. CollabCode records every step, so everyone in the room can walk through the same run and see what each variable held.</p>
+        <OpenRoom room={{ practice: 'cart-total' }}>Try it on a real bug</OpenRoom>
+      </Hero>
+      <main id="content">
+        <div className="frame"><Demo /></div>
 
         <Reveal className="works">
           <p>Works with</p>
@@ -139,7 +118,7 @@ export function Home() {
         </Reveal>
 
         <Reveal className="quote">
-          <blockquote>“{steps.findings[0]!.text}”</blockquote>
+          <blockquote>“{FINDING.text}”</blockquote>
           <p><strong>Built-in check</strong><span>On step 6 of the run above. No AI involved.</span></p>
         </Reveal>
 
@@ -162,12 +141,50 @@ export function Home() {
           <Link href="/new" className="button">Open a room</Link>
         </Reveal>
       </main>
-      <footer className="foot">
-        <div><strong>CollabCode</strong><p>Step through a bug together.</p><small>Made by Brishti</small></div>
-        <nav aria-label="Product"><h3>Product</h3><Link href="/new">Open a room</Link><Link href="/practice">Practice bugs</Link><Link href="/rooms">My rooms</Link></nav>
-        <nav aria-label="Build"><h3>Build</h3><Link href="/docs">API and MCP</Link><a href={REPO}>Source code</a><Link href="/status">Status</Link></nav>
-        <nav aria-label="Fine print"><h3>Fine print</h3><Link href="/limits">What it does not do</Link><Link href="/privacy">Privacy</Link><Link href="/account">Account</Link></nav>
-      </footer>
+      <Footer />
     </div>
+  );
+}
+
+/** The editor from a real room, playing a recorded run. Accepting the change opens the recording made after the fix. */
+function Demo() {
+  const [state, setState] = useState<'open' | 'accepted' | 'declined'>('open');
+  const shown = state === 'accepted' ? fixed : run;
+  const steps = useSteps(shown)!;
+  const [at, setAt] = useState(BROKEN_AT);
+  const decide = (next: typeof state) => { setState(next); setAt(BROKEN_AT); };
+  return (
+    <Ide
+      title={(
+        <>
+          <span className="dots" aria-hidden="true"><i /><i /><i /></span>
+          <p className="ide-name">The cart total is 122835</p>
+          <ul className="people" aria-label="People in this example">{PEOPLE.map((p) => <li key={p.name}><span className="who" style={{ background: p.color }} title={p.name}>{p.name[0]}<span className="sr">{p.name}</span></span></li>)}</ul>
+        </>
+      )}
+      tabs={<span><em>JS</em>cart-total.js</span>}
+      code={<Listing source={shown.source} language="javascript" line={shown.steps[at]!.line} wrong={steps.findings.some((f) => f.step === at)} inline={inlineValues(steps, at)} people={PEOPLE} />}
+      steps={steps}
+      at={at}
+      onStep={setAt}
+      marks={shown === run ? notes : []}
+      waiting={state === 'open' ? notes.length + 1 : 0}
+      notes={(
+        <>
+          {state === 'open' && (
+            <div className="change">
+              <p><strong>Theo</strong> <span>suggests</span> The price should be a number.</p>
+              <pre><del>{SAMPLE.find}</del>{'\n'}<ins>{SAMPLE.replace}</ins></pre>
+              <div className="actions"><button type="button" className="button small" onClick={() => decide('accepted')}>Accept</button><button type="button" className="button plain small" onClick={() => decide('declined')}>Decline</button></div>
+            </div>
+          )}
+          {state !== 'open' && <div className="change"><p>{state === 'accepted' ? 'Changed, and recorded again. The total is right now.' : 'You declined the change, so the code stays as it was.'}</p><button type="button" className="quiet" onClick={() => decide('open')}>Go back</button></div>}
+          <h3>Notes on run {shown.number}</h3>
+          {shown === run ? <NoteList notes={notes} onStep={setAt} /> : <p className="ide-none">Nobody has left a note on this run.</p>}
+        </>
+      )}
+      head={<><span className="ending">{endingText(shown.ending)}</span><span>Run {shown.number}</span></>}
+      status={() => <><span className="live">Example room</span><span className="end">Ln {shown.steps[at]!.line}</span><span>JavaScript</span></>}
+    />
   );
 }
