@@ -17,6 +17,51 @@ const brief = (r: Recording) =>
   );
 
 describe('Python steps', () => {
+  it('keeps the step of a line on which something else came to its end', () => {
+    const r = run(`class Two:
+    def __init__(self): self.n = 0
+    def __iter__(self): return self
+    def __next__(self):
+        self.n += 1
+        if self.n > 2: raise StopIteration
+        return self.n
+def inner():
+    yield 1
+    return 2
+def outer():
+    return (yield from inner())
+def fails():
+    return [n for n in Two()][5]
+g = outer()
+next(g)
+try: next(g)
+except StopIteration as e: got = e.value
+pairs = [n for n in Two()]
+last = 0
+try: fails()
+except IndexError: last = 1`);
+    expect(r.ending).toEqual({ kind: 'finished' });
+    const steps = r.steps.map((s) => [s.line, s.fn, s.event, s.result?.text ?? s.values.pairs?.text]);
+    expect(steps).toContainEqual([12, 'outer', 'return', '2']);
+    expect(steps).toContainEqual([22, null, 'line', '[1, 2]']);
+    // An error that leaves the call is still not a return.
+    expect(steps.filter((s) => s[1] === 'fails' && s[2] === 'return')).toEqual([]);
+  });
+
+  it('finishes the line a paused call stopped on once it goes on', () => {
+    const r = run(`def echo():
+    said = yield 1
+    yield said
+g = echo()
+next(g)
+g.send(5)
+g.close()`);
+    expect(r.ending).toEqual({ kind: 'finished' });
+    expect(r.steps.filter((s) => s.fn === 'echo').map((s) => [s.line, s.event, s.values.said?.text])).toEqual([
+      [2, 'return', undefined], [2, 'line', '5'], [3, 'return', '5'],
+    ]);
+  });
+
   it('reads objects without running what they define', () => {
     const r = run(`seen = []
 def spy(name, value):

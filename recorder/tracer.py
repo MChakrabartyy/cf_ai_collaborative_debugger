@@ -16,6 +16,9 @@ from itertools import islice
 FILE = "main.py"
 PAUSES = inspect.CO_GENERATOR | inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR
 YIELD = dis.opmap["YIELD_VALUE"]
+RETURN = dis.opmap["RETURN_VALUE"]
+# Here a StopIteration only says that a loop, `yield from` or `await` has reached its end.
+ENDS = (dis.opmap["FOR_ITER"], dis.opmap["SEND"], dis.opmap["END_SEND"])
 
 # Python's own way to read a class. `x.__class__`, `kind.__name__` and the rest can be replaced by the person's code.
 NAME, MODULE, MRO, CLASS_DICT = (type.__dict__[name].__get__ for name in ("__name__", "__module__", "__mro__", "__dict__"))
@@ -349,6 +352,11 @@ class Recorder:
             }
             self.count += 1
             self.frames[id(frame)] = state
+        elif event == "call":
+            # Resumed in the middle of a line, which gets no event of its own.
+            state["line"] = frame.f_lineno
+            state["printed"] = len(self.printer.lines)
+            state["raised"] = False
 
         if event == "line":
             # The event comes before a line runs, so this one completes the last.
@@ -358,9 +366,10 @@ class Recorder:
             state["printed"] = len(self.printer.lines)
             state["raised"] = False
         elif event == "exception":
-            state["raised"] = True
+            state["raised"] = not (issubclass(arg[0], StopIteration) and instruction(frame)[0] in ENDS)
         elif event == "return":
-            if state["line"] is not None and not state["raised"]:
+            # An error that was caught on this line does not take away what the line returns.
+            if state["line"] is not None and (not state["raised"] or instruction(frame)[0] == RETURN):
                 is_call = state["depth"] > 0 and frame.f_code.co_name != "<module>"
                 self.step(frame, state, (arg,) if is_call else None)
             state["line"] = None

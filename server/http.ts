@@ -18,10 +18,28 @@ export function onError(error: Error, c: Context): Response {
   return c.json({ error: 'Something went wrong on our side. Try again in a moment.' }, 500);
 }
 
+/** Reads a body and stops as soon as it is too long, so that a huge one never fills the memory. */
+export async function readText(request: Request, maxBytes: number): Promise<string> {
+  const tooLarge = () => new Refusal(413, 'That is too large to save.');
+  if (Number(request.headers.get('Content-Length')) > maxBytes) throw tooLarge();
+  const reader = (request.body as ReadableStream<Uint8Array> | null)?.getReader();
+  const decoder = new TextDecoder();
+  let [text, size] = ['', 0];
+  for (;;) {
+    const part = await reader?.read();
+    if (!part || part.done) return text + decoder.decode();
+    size += part.value.byteLength;
+    if (size > maxBytes) {
+      void reader!.cancel().catch(() => {});
+      throw tooLarge();
+    }
+    text += decoder.decode(part.value, { stream: true });
+  }
+}
+
 export async function readJson<T extends z.ZodType>(request: Request, schema: T, maxBytes = 100_000): Promise<z.infer<T>> {
-  const text = await request.text();
   // Counted in bytes, because that is how the database limits a row.
-  if (text.length > maxBytes || new TextEncoder().encode(text).length > maxBytes) throw new Refusal(413, 'That is too large to save.');
+  const text = await readText(request, maxBytes);
   let data: unknown;
   try {
     data = text ? JSON.parse(text) : {};

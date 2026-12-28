@@ -178,6 +178,21 @@ describe('runs, notes, changes and replays', () => {
     const send = (body: unknown) => api(`/api/rooms/${room.id}/runs`, { key: room.editKey, body });
     expect((await send({ by: 'A' })).status).toBe(400);
     expect((await send({ by: 'A', output: ['x'.repeat(2_000_000)] })).status).toBe(413);
+    // Without a length up front, reading stops soon after the limit.
+    for (const path of ['/api/rooms', '/mcp']) {
+      let sent = 0;
+      const body = new ReadableStream<Uint8Array>({
+        async pull(to) {
+          await new Promise((r) => setTimeout(r, 5));
+          if (++sent > 400) return to.close();
+          to.enqueue(new Uint8Array(64_000).fill(32));
+        },
+      });
+      const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
+      const status = await fetch(server.url + path, { method: 'POST', body, headers, duplex: 'half' } as RequestInit).then((r) => r.status, () => 'cut off');
+      expect([413, 'cut off']).toContain(status);
+      expect(sent).toBeLessThan(200);
+    }
     const note = await api(`/api/rooms/${room.id}/notes`, { key: room.editKey, body: { by: 'A', text: ' ' } });
     expect(note.data.error).toContain('Write something first.');
     const ask = await api(`/api/rooms/${room.id}/runs/latest`, { key: room.editKey });
