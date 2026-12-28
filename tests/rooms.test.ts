@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { recordJavaScript } from '../recorder/javascript';
 import type { Change, CreatedRoom, LiveEvent, Note, Replay, RoomView, RunSummary } from '../shared/api';
 import { practiceBySlug } from '../shared/practice';
+import type { Run } from '../shared/trace';
 import { LiveRoom } from '../web/live';
 import { startServer } from './server';
 
@@ -449,8 +450,8 @@ describe('protection', () => {
   it('leaves no replay behind when a room is deleted while one is saved', async () => {
     const ids: string[] = [];
     for (let i = 0; i < 12; i++) {
-      // Another visitor, so that this does not use up the limits of the other tests.
-      const from = '192.0.2.7';
+      // Another visitor each time, because these replays are large enough to reach the limit for one.
+      const from = `192.0.2.${100 + i}`;
       const room = (await api<CreatedRoom>('/api/rooms', { body: { title: `Deleted ${i}` }, from })).data;
       // A large run takes longer to save, which leaves more time to delete the room.
       const run = await runIn(room, `const text = "x".repeat(1900); for (let i = 0; i < 350; i++) console.log(text)`);
@@ -478,6 +479,33 @@ describe('protection', () => {
     }
     expect(answers.filter((s) => s < 300).length).toBeLessThanOrEqual(30);
     expect(answers.at(-1)).toBe(429);
+  });
+  it('counts the space that runs take, and gives it back with the room', async () => {
+    const kept = () => {
+      const folder = join(server.state, 'v3/d1/miniflare-D1DatabaseObject');
+      const [file] = readdirSync(folder).filter((f) => f.endsWith('.sqlite') && f !== 'metadata.sqlite');
+      const row = new DatabaseSync(join(folder, file!), { readOnly: true }).prepare("SELECT uses FROM daily WHERE day = 'always' AND what = 'bytes in rooms'").get();
+      return Number(row?.uses ?? 0);
+    };
+    const from = '192.0.2.77';
+    const before = kept();
+    const room = (await api<CreatedRoom>('/api/rooms', { body: {}, from })).data;
+    const empty = kept() - before;
+    expect(empty).toBe(128 * 1024);
+    // Noise does not get smaller when it is packed.
+    const noise = () => Array.from({ length: 1_200 }, () => crypto.randomUUID() + crypto.randomUUID()).join('');
+    const run = { ...(await recordJavaScript('1')), by: 'A' };
+    const answers: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      const output = Array.from({ length: 15 }, noise);
+      const sent = await api<RunSummary>(`/api/rooms/${room.id}/runs`, { key: room.editKey, from, body: { ...run, output } });
+      answers.push(sent.status);
+      if (i === 0) expect((await api<Run>(`/api/rooms/${room.id}/runs/${sent.data.id}`, { key: room.watchKey, from })).data.output).toEqual(output);
+    }
+    expect(answers).toEqual(answers.map(() => 201));
+    expect(kept() - before).toBeGreaterThan(3_000_000);
+    await api(`/api/rooms/${room.id}`, { key: room.ownerKey, method: 'DELETE', from });
+    expect(kept()).toBe(before);
   });
   it('slows down one visitor who makes many rooms', async () => {
     const answers = await Promise.all(Array.from({ length: 30 }, () => api('/api/rooms', { body: {} })));

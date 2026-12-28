@@ -237,6 +237,14 @@ await b();`);
     expect(r.ending).toEqual({ kind: 'error', message: 'Error: later', line: 7 });
   });
 
+  it('keeps the recording when an error cannot be turned into text', async () => {
+    for (const made of ['class extends Error { get message() { throw 1; } }', 'class extends Error { name = Symbol("odd"); }']) {
+      const r = await run(`const Broken = ${made};\nconst x = 1;\nthrow new Broken();`);
+      expect(r.ending).toEqual({ kind: 'error', message: expect.stringContaining('Threw '), line: 3 });
+      expect(r.steps.at(-1)!.values.x!.text).toBe('1');
+    }
+  });
+
   it('reports a syntax error with its line', async () => {
     const r = await run('let a = 1;\nlet b = ;');
     expect(r.ending).toEqual({ kind: 'error', message: 'SyntaxError: Unexpected token', line: 2 });

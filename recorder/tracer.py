@@ -420,6 +420,18 @@ def error_line(error):
     return line
 
 
+def described(error):
+    kind = type.__dict__["__name__"].__get__(type(error))
+    try:
+        text = f"{error}"
+    except BaseException:
+        text = "<exception str() failed>"  # The program's own __str__ is broken. Python prints the same.
+    message = clip(f"{kind}: {text}".rstrip(": "), 500)
+    if is_a(error, ModuleNotFoundError):
+        message += ". Rooms have Python's standard library, but no other packages."
+    return message
+
+
 def no_input(prompt=""):
     raise RuntimeError("input() is not available in a room. Put the value in the code instead.")
 
@@ -453,10 +465,7 @@ def record(source, max_steps, max_ms, max_bytes, max_text):
     except SystemExit:
         pass
     except BaseException as error:
-        message = clip(f"{type(error).__name__}: {error}".rstrip(": "), 500)
-        if isinstance(error, ModuleNotFoundError):
-            message += ". Rooms have Python's standard library, but no other packages."
-        ending = {"kind": "error", "message": message, "line": error_line(error)}
+        ending = {"kind": "error", "message": described(error), "line": error_line(error)}
     finally:
         sys.stdout, sys.stderr, builtins.input = out, err, ask
         if before is None:
