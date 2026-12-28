@@ -1,6 +1,9 @@
 import * as encoding from 'lib0/encoding';
 import { network } from '../server/network';
+import { readdirSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { recordJavaScript } from '../recorder/javascript';
@@ -371,6 +374,27 @@ describe('protection', () => {
     await until(() => closed === 1008);
     await until(() => !editor.who.getStates().has(77));
     editor.close();
+  });
+  it('leaves no replay behind when a room is deleted while one is saved', async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      const room = await make({ title: `Deleted ${i}` });
+      // A large run takes longer to save, which leaves more time to delete the room.
+      const run = await runIn(room, `const text = "x".repeat(1900); for (let i = 0; i < 350; i++) console.log(text)`);
+      const share = api<{ id: string }>(`/api/rooms/${room.id}/runs/${run.id}/replay`, { key: room.editKey, method: 'POST' });
+      await new Promise((r) => setTimeout(r, i * 2));
+      const gone = await api(`/api/rooms/${room.id}`, { key: room.ownerKey, method: 'DELETE' });
+      expect(gone.status).toBe(204);
+      const { status, data } = await share;
+      expect([201, 404]).toContain(status);
+      if (status === 201) ids.push(data.id);
+    }
+    for (const id of ids) expect((await api(`/api/replays/${id}`)).status).toBe(404);
+    const folder = join(server.state, 'v3/d1/miniflare-D1DatabaseObject');
+    const left = readdirSync(folder).filter((f) => f.endsWith('.sqlite') && f !== 'metadata.sqlite').flatMap((f) =>
+      new DatabaseSync(join(folder, f), { readOnly: true }).prepare("SELECT id FROM replays WHERE data LIKE '%\"title\":\"Deleted %'").all(),
+    );
+    expect(left).toEqual([]);
   });
   it('gives one visitor only part of the replays for a day', async () => {
     const answers: number[] = [];

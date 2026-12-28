@@ -178,6 +178,9 @@ except BaseException as e:
     const { ending } = await printed('setTimeout(async () => { await 0; throw new Error("boom"); }, 10);');
     expect(ending).toContain('boom');
   });
+  it('waits for a timer set through the global object', async () => {
+    expect((await printed('self.setTimeout(() => globalThis.console.log("late"), 100);')).text).toContain('late');
+  });
 
   it('shows each person where the other is typing', async () => {
     const made = await room({ title: 'Cursors', source: 'console.log(1)' });

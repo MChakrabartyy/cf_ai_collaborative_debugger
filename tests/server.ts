@@ -28,6 +28,7 @@ export async function startServer(port: number, vars: Record<string, string> = {
   }
   return {
     url,
+    state,
     log: () => log,
     stop: () => {
       process.kill(-server.pid!, 'SIGTERM');

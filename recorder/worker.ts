@@ -50,7 +50,7 @@ self.onmessage = ({ ports: [port] }: MessageEvent) => {
         await startPython(data.files);
         send({ type: 'ready' });
       } else if (data.language === 'javascript') {
-        send({ type: 'done', recording: await recordJavaScript(data.source) });
+        send({ type: 'done', recording: await recordJavaScript(data.source, undefined, self) });
       } else if (runPython) {
         send({ type: 'done', recording: runPython(data.source) });
       }

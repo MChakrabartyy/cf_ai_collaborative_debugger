@@ -102,6 +102,9 @@ export class RoomObject extends DurableObject<Env> {
   private readonly app = this.routes();
   private doc: Y.Doc | null = null;
   private docBytes = 0;
+  /** Replays on their way to the database, and whether the room is being deleted meanwhile. */
+  private readonly sharing = new Set<Promise<unknown>>();
+  private removing = false;
   private readonly traffic = new WeakMap<WebSocket, { since: number; count: number }>();
   private unsaved: Uint8Array[] = [];
   private saving: ReturnType<typeof setTimeout> | null = null;
@@ -158,6 +161,17 @@ export class RoomObject extends DurableObject<Env> {
   }
 
   private async remove(): Promise<void> {
+    this.removing = true;
+    try {
+      await this.removeAll();
+    } finally {
+      this.removing = false;
+    }
+  }
+
+  private async removeAll(): Promise<void> {
+    // A replay that arrived after this would stay public with nobody left to delete it.
+    await Promise.allSettled(this.sharing);
     const replays = this.sql.exec<{ id: string }>('SELECT id FROM replays').toArray();
     if (replays.length > 0) {
       const drop = this.env.DB.prepare('DELETE FROM replays WHERE id = ?');
@@ -260,9 +274,14 @@ export class RoomObject extends DurableObject<Env> {
     app.post('/runs/:run/replay', async (c) => {
       can(c.get('role'), 'edit');
       const run = this.run(c.req.param('run'));
-      const { n } = this.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM replays').one();
-      if (n >= MAX_REPLAYS) throw new Refusal(409, `This room has ${MAX_REPLAYS} replays, which is the most it can share. Delete one first.`);
+      const full = () => {
+        const { n } = this.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM replays').one();
+        if (n >= MAX_REPLAYS) throw new Refusal(409, `This room has ${MAX_REPLAYS} replays, which is the most it can share. Delete one first.`);
+      };
+      full();
       await countReplayFor(this.env, callerOf(c.req.raw));
+      if (this.removing || !this.exists()) throw new Refusal(404, 'This room was deleted.');
+      full();
       const replay: Replay = {
         id: randomId(12),
         title: this.get('title')!,
@@ -270,10 +289,23 @@ export class RoomObject extends DurableObject<Env> {
         notes: this.notes().filter((n) => n.runId === run.id),
         createdAt: Date.now(),
       };
-      await this.env.DB.prepare('INSERT INTO replays (id, created_at, data) VALUES (?, ?, ?)')
+      // Noted here first, so that deleting the room always finds it.
+      this.sql.exec('INSERT INTO replays VALUES (?)', replay.id);
+      const saving = this.env.DB.prepare('INSERT INTO replays (id, created_at, data) VALUES (?, ?, ?)')
         .bind(replay.id, replay.createdAt, JSON.stringify(replay))
         .run();
-      this.sql.exec('INSERT INTO replays VALUES (?)', replay.id);
+      this.sharing.add(saving);
+      try {
+        await saving;
+      } catch (error) {
+        // It may have been stored all the same. If this fails too, the note above stays.
+        await this.env.DB.prepare('DELETE FROM replays WHERE id = ?').bind(replay.id).run();
+        if (this.exists()) this.sql.exec('DELETE FROM replays WHERE id = ?', replay.id);
+        throw error;
+      } finally {
+        this.sharing.delete(saving);
+      }
+      if (this.removing || !this.exists()) throw new Refusal(404, 'This room was deleted.');
       return c.json({ id: replay.id }, 201);
     });
 

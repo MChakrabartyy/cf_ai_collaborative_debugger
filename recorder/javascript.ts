@@ -309,7 +309,8 @@ class Timers {
   }
 }
 
-export async function recordJavaScript(source: string, limitMs = MAX_RUN_MS): Promise<Recording> {
+/** With a scope, such as the global object of a worker, timers and output that go through it are followed too. */
+export async function recordJavaScript(source: string, limitMs = MAX_RUN_MS, scope: object = {}): Promise<Recording> {
   const done = (ending: Ending, run?: Recorder): Recording => ({
     language: 'javascript',
     source,
@@ -353,6 +354,15 @@ export async function recordJavaScript(source: string, limitMs = MAX_RUN_MS): Pr
     },
   };
 
+  const setTimer = (fn: unknown, ms: unknown, ...args: unknown[]) => timers.set(fn, ms, false, args);
+  const setRepeating = (fn: unknown, ms: unknown, ...args: unknown[]) => timers.set(fn, ms, true, args);
+  // The program may also reach these as globalThis.setTimeout or self.console.
+  const replaced = { console, setTimeout: setTimer, setInterval: setRepeating, clearTimeout: timers.clear, clearInterval: timers.clear };
+  const before = Object.keys(replaced).map((name) => [name, Object.getOwnPropertyDescriptor(scope, name)] as const);
+  for (const [name, value] of Object.entries(replaced)) {
+    Object.defineProperty(scope, name, { value, writable: true, configurable: true, enumerable: true });
+  }
+
   const onRejection = (event: Event) => {
     event.preventDefault();
     failRun((event as PromiseRejectionEvent).reason);
@@ -372,8 +382,8 @@ export async function recordJavaScript(source: string, limitMs = MAX_RUN_MS): Pr
     const finished = program(
       run.current,
       console,
-      (fn: unknown, ms: unknown, ...args: unknown[]) => timers.set(fn, ms, false, args),
-      (fn: unknown, ms: unknown, ...args: unknown[]) => timers.set(fn, ms, true, args),
+      setTimer,
+      setRepeating,
       timers.clear,
       timers.clear,
     ).then(() => timers.settle());
@@ -387,6 +397,7 @@ export async function recordJavaScript(source: string, limitMs = MAX_RUN_MS): Pr
   } finally {
     cancel(clock);
     timers.clearAll();
+    for (const [name, was] of before) if (was) Object.defineProperty(scope, name, was);
     // Anything still waiting on a promise stops at its next step.
     run.stopped ??= 'time';
     events.removeEventListener?.('unhandledrejection', onRejection);

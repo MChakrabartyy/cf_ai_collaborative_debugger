@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { recordJavaScript } from '../recorder/javascript';
 import type { Recording } from '../shared/trace';
 
-const run = (source: string, ms?: number) => recordJavaScript(source, ms);
+const run = (source: string, ms?: number, scope?: object) => recordJavaScript(source, ms, scope);
 /** Each step as [line, event, name=value...], which is easy to check by hand. */
 const brief = (r: Recording) =>
   r.steps.map((s) =>
@@ -23,6 +23,14 @@ console.log(f(), h(), k(0));`);
   it('waits for what a timer awaited', async () => {
     const r = await run('setTimeout(async () => { for (let i = 0; i < 20; i++) await i; console.log("late"); setTimeout(() => console.log("later"), 5); }, 10);');
     expect([r.ending, r.output]).toEqual([{ kind: 'finished' }, ['late', 'later']]);
+  });
+
+  it('also sees timers and output that go through the global object', async () => {
+    const own = [globalThis.setTimeout, globalThis.console];
+    const r = await run('globalThis.setTimeout(() => globalThis.console.log("late"), 60); const t = globalThis.setInterval(() => {}, 1); globalThis.clearInterval(t);', undefined, globalThis);
+    expect(r.output).toEqual(['late']);
+    expect(r.ending).toEqual({ kind: 'finished' });
+    expect([globalThis.setTimeout, globalThis.console]).toEqual(own);
   });
 
   it('leaves every name in the program alone', async () => {
