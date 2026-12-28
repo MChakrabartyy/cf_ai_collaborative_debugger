@@ -12,6 +12,14 @@ const brief = (r: Recording) =>
   );
 
 describe('JavaScript steps', () => {
+  it('leaves every name in the program alone', async () => {
+    for (const name of ['__f', '__c', '__e', '__fc', '___f', '\\u005f_f']) {
+      const r = await recordJavaScript(`function f(${name}) { try { throw ${name} + 1 } catch (e) { return e } }\nconst ${name} = 1;\nconst g = (x) => ${name} + x;\nconsole.log(f(1), g(2), ${name});`);
+      expect([name, r.ending, r.output]).toEqual([name, { kind: 'finished' }, ['2 3 1']]);
+      expect(r.steps.some((s) => s.fn === 'f')).toBe(true);
+    }
+  });
+
   it('records the cart bug the way a person would walk through it', async () => {
     const r = await run(`function total(items) {
   let sum = 0;

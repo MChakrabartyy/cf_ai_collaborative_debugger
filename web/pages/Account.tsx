@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api } from '../api';
+import { api, forgetSaves } from '../api';
 import { useTitle } from '../router';
 import { Page, useMe } from '../ui';
 
@@ -7,7 +7,10 @@ export function Account() {
   useTitle('Account');
   const me = useMe();
   const [error, setError] = useState(new URLSearchParams(location.search).get('signin') === 'failed' ? 'GitHub did not finish signing you in. Try again.' : '');
-  const act = (path: string, method: string) => api(path, { method }).then(() => location.assign('/'), (e: Error) => setError(e.message));
+  const act = (path: string, method: string) => api(path, { method }).then(() => {
+    if (method === 'DELETE') forgetSaves();
+    location.assign('/');
+  }, (e: Error) => setError(e.message));
   return (
     <Page narrow>
       <h1>Account</h1>

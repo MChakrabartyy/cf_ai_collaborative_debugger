@@ -35,7 +35,7 @@ export interface KnownRoom {
   title: string;
   language: Language;
   openedAt: number;
-  /** Already on the list of the account that was signed in. */
+  /** On somebody's account. It is not copied to a second one, because two people may share this browser. */
   saved?: boolean;
 }
 
@@ -83,6 +83,8 @@ export async function saveRooms(): Promise<void> {
   const sent = new Map(rooms.map((r) => [r.id, r.openedAt]));
   write(ROOMS, knownRooms().map((r) => (sent.get(r.id) === r.openedAt ? { ...r, saved: true } : r)));
 }
+/** After an account is deleted, so that a new one gets these rooms again. */
+export const forgetSaves = () => write(ROOMS, knownRooms().map((r) => ({ ...r, saved: false })));
 export const forgetRoom = (id: string) => write(ROOMS, knownRooms().filter((r) => r.id !== id));
 export const savedName = () => read<string>(NAME, '');
 export const saveName = (name: string) => write(NAME, name);

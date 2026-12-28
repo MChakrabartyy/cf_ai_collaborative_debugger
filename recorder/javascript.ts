@@ -264,15 +264,15 @@ export async function recordJavaScript(source: string, limitMs = MAX_RUN_MS): Pr
 
   let program: (...args: unknown[]) => Promise<void>;
   try {
-    const code = instrumentEither(source);
+    const { code, me } = instrumentEither(source);
     program = new AsyncFunction(
-      '__f',
+      me,
       'console',
       'setTimeout',
       'setInterval',
       'clearTimeout',
       'clearInterval',
-      `"use strict";try{${code}\n}catch(__e){throw __f.fail(__e)}`,
+      `"use strict";try{${code}\n}catch(${me}e){throw ${me}.fail(${me}e)}`,
     );
   } catch (error) {
     return done(unreadable(error));
@@ -342,7 +342,7 @@ function describe(error: unknown): string {
 }
 
 /** TypeScript is accepted too: its types are removed, and every line keeps its number. */
-function instrumentEither(source: string): string {
+function instrumentEither(source: string): ReturnType<typeof instrument> {
   try {
     return instrument(source);
   } catch (error) {

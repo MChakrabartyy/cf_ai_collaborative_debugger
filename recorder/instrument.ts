@@ -4,7 +4,8 @@ import { parse, type Comment } from 'acorn';
  * Rewrites JavaScript so that it reports each step as it runs. The rewrite only
  * inserts text and never adds a line break, so every line keeps its number.
  *
- * Inserted names: `__f` is the current call (see Frame in javascript.ts).
+ * Inserted names: `__f` is the current call (see Frame in javascript.ts),
+ * or a longer name if the program uses that one.
  *   __f.l = 4;                    the line that is about to run
  *   __f.s(4, {x: () => x}, 'line')  a step, after the line ran
  *   __f.v(4, value, {...}, 'test')  a step that also passes a value through
@@ -44,14 +45,23 @@ const FUNCTIONS = new Set([
   'ArrowFunctionExpression',
 ]);
 
-export function instrument(source: string): string {
+/** The rewritten program, and the name it uses for the current call. */
+export function instrument(source: string): { code: string; me: string } {
   const comments: Comment[] = [];
+  const words = new Set<string>();
   const program: Node = parse(source, {
     onComment: comments,
+    onToken: (token) => {
+      const { value } = token as unknown as { value: unknown }; // Missing from acorn's types.
+      if (typeof value === 'string') words.add(value);
+    },
     ecmaVersion: 'latest',
     sourceType: 'module',
     locations: true,
   });
+  // No name in the program starts with this, so nothing inserted can clash with it.
+  let me = '__f';
+  while ([...words].some((word) => word.startsWith(me))) me = `_${me}`;
   const edits: { at: number; text: string }[] = [];
   const put = (at: number, text: string) => edits.push({ at, text });
   const lineOf = (node: Node): number => node.loc.start.line;
@@ -69,7 +79,7 @@ export function instrument(source: string): string {
     out += source.slice(from, edit.at) + edit.text;
     from = edit.at;
   }
-  return out + source.slice(from);
+  return { code: out + source.slice(from), me };
 
   function seen(scope: Scope): string {
     const names: string[] = [];
@@ -90,7 +100,7 @@ export function instrument(source: string): string {
 
   function passThrough(node: Node, scope: Scope, event: string, at = node) {
     const line = lineOf(at);
-    put(node.start, `__f.v(${line},(__f.l=${line},`);
+    put(node.start, `${me}.v(${line},(${me}.l=${line},`);
     visit(node, scope);
     put(node.end, `),${seen(scope)},'${event}')`);
   }
@@ -114,15 +124,15 @@ export function instrument(source: string): string {
         return visit(node, scope);
       case 'BreakStatement':
       case 'ContinueStatement':
-        put(node.start, `__f.l=${line};__f.s(${line},${seen(scope)},'line');`);
+        put(node.start, `${me}.l=${line};${me}.s(${line},${seen(scope)},'line');`);
         return;
     }
     if (node.directive) return;
-    put(node.start, `__f.l=${line};`);
+    put(node.start, `${me}.l=${line};`);
     visit(node, scope);
     const declares = node.type === 'VariableDeclaration' && node.declarations.some((d: Node) => d.init);
     if (declares || node.type === 'ExpressionStatement') {
-      put(node.end, `;__f.s(${line},${seen(scope)},'line');`);
+      put(node.end, `;${me}.s(${line},${seen(scope)},'line');`);
     }
   }
 
@@ -145,8 +155,8 @@ export function instrument(source: string): string {
       collectPattern(param, inner.names);
       visit(param, scope);
     }
-    const open = `const __c=__f;{const __f=__c.enter(${JSON.stringify(name)},${lineOf(node)});try{`;
-    const close = '}catch(__e){throw __f.fail(__e)}finally{__f.exit()}}';
+    const open = `const ${me}c=${me};{const ${me}=${me}c.enter(${JSON.stringify(name)},${lineOf(node)});try{`;
+    const close = `}catch(${me}e){throw ${me}.fail(${me}e)}finally{${me}.exit()}}`;
     if (node.body.type === 'BlockStatement') {
       collectVars(node.body, inner.names);
       put(node.body.start + 1, open);
@@ -158,7 +168,7 @@ export function instrument(source: string): string {
       let arrow = source.lastIndexOf('=>', node.body.start);
       while (comments.some((c) => c.start <= arrow && arrow < c.end)) arrow = source.lastIndexOf('=>', arrow - 1);
       const line = lineOf(node.body);
-      put(arrow + 2, `{${open}return __f.v(${line},(__f.l=${line},(`);
+      put(arrow + 2, `{${open}return ${me}.v(${line},(${me}.l=${line},(`);
       visit(node.body, inner);
       put(node.end, `)),${seen(inner)},'return');${close}}`);
     }
@@ -191,7 +201,7 @@ export function instrument(source: string): string {
         if (node.test) passThrough(node.test, inner, 'test');
         visit(node.update, inner);
         const line = lineOf(node);
-        return body(node.body, inner, node.test ? '' : `__f.s(${line},${seen(inner)},'loop');`);
+        return body(node.body, inner, node.test ? '' : `${me}.s(${line},${seen(inner)},'loop');`);
       }
       case 'ForOfStatement':
       case 'ForInStatement': {
@@ -200,7 +210,7 @@ export function instrument(source: string): string {
         visit(node.left, inner);
         visit(node.right, scope);
         const line = lineOf(node);
-        return body(node.body, inner, `__f.l=${line};__f.s(${line},${seen(inner)},'loop');`);
+        return body(node.body, inner, `${me}.l=${line};${me}.s(${line},${seen(inner)},'loop');`);
       }
       case 'LabeledStatement':
         // A continue needs its label directly on the loop.
@@ -229,7 +239,7 @@ export function instrument(source: string): string {
         return visit(node.finalizer, scope);
       case 'ReturnStatement':
         if (node.argument) return passThrough(node.argument, scope, 'return', node);
-        put(node.start + 6, ` __f.v(${lineOf(node)},undefined,${seen(scope)},'return')`);
+        put(node.start + 6, ` ${me}.v(${lineOf(node)},undefined,${seen(scope)},'return')`);
         return;
       case 'VariableDeclarator':
         visit(node.id, scope);
@@ -245,9 +255,9 @@ export function instrument(source: string): string {
       case 'AwaitExpression':
       case 'YieldExpression':
         if (node.delegate) break;
-        put(node.start, '__f.r(');
+        put(node.start, `${me}.r(`);
         // Both words have five letters. What follows may start with a bracket.
-        put(node.start + 5, node.type === 'AwaitExpression' ? ' __f.w(' : ' __f.y(');
+        put(node.start + 5, node.type === 'AwaitExpression' ? ` ${me}.w(` : ` ${me}.y(`);
         visit(node.argument, scope);
         put(node.end, '))');
         return;

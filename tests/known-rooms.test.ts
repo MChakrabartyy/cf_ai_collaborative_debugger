@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { knownRooms, mergeRooms, rememberRoom, saveRooms, type KnownRoom } from '../web/api';
+import { forgetSaves, knownRooms, mergeRooms, rememberRoom, saveRooms, type KnownRoom } from '../web/api';
 
 const known = (id: string, role: KnownRoom['role'], key: string, openedAt: number): KnownRoom => ({ id, role, key, openedAt, title: id, language: 'python' });
 
@@ -21,6 +21,9 @@ it('puts rooms opened before signing in on the account, once', async () => {
   await saveRooms();
   expect(sent).toEqual([['b', 'a'], ['a']]);
   expect(knownRooms().every((r) => r.saved)).toBe(true);
+  forgetSaves();
+  await saveRooms();
+  expect(sent.at(-1)).toEqual(['a', 'b']);
 });
 
 it("keeps the owner's link of a room in the browser and the account, or else the last one that worked", () => {
