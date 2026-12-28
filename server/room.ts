@@ -15,6 +15,8 @@ import { isOwnPresence } from './presence';
 const SYNC = 0;
 const AWARENESS = 1;
 const MAX_CONNECTIONS = 40;
+/** Kept for the owner, who can then see who fills the room and reset the link. */
+const OWNER_PLACES = 5;
 /** Fewer than the room holds, so people with a watch link can never keep the editors out. */
 const MAX_WATCHING = 25;
 const MAX_MESSAGE_BYTES = 256_000;
@@ -24,7 +26,11 @@ const MAX_REPLAYS = 20;
 const KEEP_RUNS = 20;
 const MAX_DOC_BYTES = 1_500_000;
 const MESSAGES_PER_10_S = { owner: 600, edit: 600, watch: 200 };
-/** All watchers together cause one message each second, however many there are and however fast they move. */
+/**
+ * Typing and cursors go out together at most this often, whoever they come from. So the work of
+ * passing them on depends on the number of people in the room and not on how much each one sends.
+ */
+const EDITORS_MS = 50;
 const WATCHERS_MS = 1_000;
 const DAY = 86_400_000;
 export const KEEP_DAYS = 90;
@@ -113,9 +119,10 @@ export class RoomObject extends DurableObject<Env> {
   private readonly sharing = new Set<Promise<unknown>>();
   private removing = false;
   private readonly traffic = new WeakMap<WebSocket, { since: number; count: number }>();
-  /** The newest place of each watcher who moved, until it is passed on. */
+  /** The newest place of each person who moved and the text that was typed, until they are passed on. */
   private readonly moved = new Map<number, Uint8Array>();
-  private passing: ReturnType<typeof setTimeout> | null = null;
+  private typed: Uint8Array[] = [];
+  private passing: { timer: ReturnType<typeof setTimeout>; at: number } | null = null;
   private passedAt = 0;
   private unsaved: Uint8Array[] = [];
   private saving: ReturnType<typeof setTimeout> | null = null;
@@ -193,6 +200,9 @@ export class RoomObject extends DurableObject<Env> {
     if (this.saving) clearTimeout(this.saving);
     this.saving = null;
     this.unsaved = [];
+    if (this.passing) clearTimeout(this.passing.timer);
+    this.passing = null;
+    this.typed = [];
     this.doc = null;
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
@@ -388,7 +398,7 @@ export class RoomObject extends DurableObject<Env> {
     if (before && (before.deserializeAttachment() as Attachment).tab !== tab) throw new Refusal(409, 'Someone else in the room has this number.');
     // The same tab came back before its old connection was noticed to be dead.
     before?.close(4000, 'replaced');
-    if (this.open().length >= MAX_CONNECTIONS) throw new Refusal(503, `This room is full. It holds ${MAX_CONNECTIONS} people.`);
+    if (this.open().length >= MAX_CONNECTIONS + (role === 'owner' ? OWNER_PLACES : 0)) throw new Refusal(503, `This room is full. It holds ${MAX_CONNECTIONS} people.`);
     const watching = () => this.open().filter((ws) => (ws.deserializeAttachment() as Attachment | null)?.role === 'watch').length;
     if (role === 'watch' && watching() >= MAX_WATCHING) throw new Refusal(503, `${MAX_WATCHING} people are watching this room, which is the most it takes.`);
     const { 0: theirs, 1: ours } = new WebSocketPair();
@@ -418,10 +428,8 @@ export class RoomObject extends DurableObject<Env> {
       if (type === AWARENESS) {
         const update = decoding.readVarUint8Array(decoder);
         if (decoding.hasContent(decoder) || !isOwnPresence(update, client)) return;
-        if (role !== 'watch') return this.relay(message, ws);
         this.moved.set(client, update);
-        this.passing ??= setTimeout(() => this.passOn(), Math.max(0, this.passedAt + WATCHERS_MS - Date.now()));
-        return;
+        return this.passSoon(role === 'watch' ? WATCHERS_MS : EDITORS_MS);
       }
       if (type !== SYNC) return;
 
@@ -439,7 +447,7 @@ export class RoomObject extends DurableObject<Env> {
         // Most of a long history is text that was replaced since, so drop that before saying no.
         if (this.docBytes > MAX_DOC_BYTES) this.compact();
         if (this.docBytes > MAX_DOC_BYTES) return ws.close(1009, 'room is full');
-        Y.applyUpdate(doc, decoding.readVarUint8Array(decoder), ws);
+        Y.applyUpdate(doc, decoding.readVarUint8Array(decoder));
       }
     } catch (error) {
       console.error(error);
@@ -447,9 +455,24 @@ export class RoomObject extends DurableObject<Env> {
     }
   }
 
+  /** The first change after a quiet moment goes out at once. */
+  private passSoon(every: number): void {
+    const at = Math.max(Date.now(), this.passedAt + every);
+    if (this.passing && this.passing.at <= at) return;
+    if (this.passing) clearTimeout(this.passing.timer);
+    this.passing = { at, timer: setTimeout(() => this.passOn(), at - Date.now()) };
+  }
+
   private passOn(): void {
     this.passing = null;
     this.passedAt = Date.now();
+    if (this.typed.length > 0) {
+      const text = encoding.createEncoder();
+      encoding.writeVarUint(text, SYNC);
+      sync.writeUpdate(text, this.typed.length === 1 ? this.typed[0]! : Y.mergeUpdates(this.typed));
+      this.typed = [];
+      this.relay(encoding.toUint8Array(text));
+    }
     if (this.moved.size === 0) return;
     const all = encoding.createEncoder();
     encoding.writeVarUint(all, this.moved.size);
@@ -522,11 +545,9 @@ export class RoomObject extends DurableObject<Env> {
       Y.applyUpdate(doc, new Uint8Array(row.data));
       this.docBytes += row.data.byteLength;
     }
-    doc.on('update', (update: Uint8Array, origin: unknown) => {
-      const out = encoding.createEncoder();
-      encoding.writeVarUint(out, SYNC);
-      sync.writeUpdate(out, update);
-      this.relay(encoding.toUint8Array(out), origin);
+    doc.on('update', (update: Uint8Array) => {
+      this.typed.push(update);
+      this.passSoon(EDITORS_MS);
       this.unsaved.push(update);
       this.docBytes += update.byteLength;
       // One write for a second of typing, to stay inside the free allowance.

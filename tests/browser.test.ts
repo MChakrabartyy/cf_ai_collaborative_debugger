@@ -308,12 +308,15 @@ except BaseException as e:
     const page = await person('Ana');
     const toUs: string[] = [];
     let toClaude = '';
+    let slow = Promise.resolve();
+    let answer = () => {};
     page.on('request', (r) => r.url().startsWith(server.url) && toUs.push(r.url() + JSON.stringify(r.headers()) + (r.postData() ?? '')));
     // Stands in for Anthropic, which no test should call.
-    await page.route('https://api.anthropic.com/**', (route) => {
+    await page.route('https://api.anthropic.com/**', async (route) => {
       const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
       if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
       toClaude = route.request().headers()['authorization'] ?? '';
+      await slow;
       const text = JSON.stringify({ answer: 'Step 6 joined a number and text.', step: 6, find: 'price: "28"', replace: 'price: 28' });
       return route.fulfill({ headers, json: { id: 'm', type: 'message', role: 'assistant', model: 'claude-opus-5-6', stop_reason: 'end_turn', content: [{ type: 'text', text }], usage: { input_tokens: 1, output_tokens: 1 } } });
     });
@@ -326,6 +329,18 @@ except BaseException as e:
     await page.getByRole('button', { name: 'Accept' }).waitFor();
     await page.getByText('Step 6 of 10').waitFor();
     expect(toClaude).toBe('Bearer sk-ant-only-a-test');
+
+    // Someone else runs shorter code while Claude is still thinking about this run.
+    slow = new Promise<void>((done) => (answer = done));
+    await page.getByRole('button', { name: 'Ask Claude' }).click();
+    await page.getByRole('button', { name: 'Ask', exact: true }).click();
+    const recording = await recordJavaScript('const a = 1;');
+    const at = new URL(page.url());
+    const sent = await fetch(`${server.url}/api/rooms/${at.pathname.split('/')[2]}/runs`, { method: 'POST', headers: { authorization: `Bearer ${at.hash.slice(3)}`, 'content-type': 'application/json' }, body: JSON.stringify({ by: 'Ben', ...recording }) });
+    expect(sent.status).toBe(201);
+    await page.getByText('Step 1 of 1').waitFor();
+    answer();
+    await page.getByText('Step 6 of 10').waitFor();
     expect(toUs.join()).not.toContain('sk-ant');
     expect(JSON.stringify(await page.context().storageState())).not.toContain('sk-ant');
   });

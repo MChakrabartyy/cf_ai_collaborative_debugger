@@ -341,6 +341,30 @@ describe('protection', () => {
     expect(watchers.filter((w) => w.synced).length).toBe(25);
     for (const w of [...watchers, editor]) w.close();
   });
+  it('passes on what many editors send in a few messages, and lets the owner into a full room', async () => {
+    const room = await make();
+    const editors = Array.from({ length: 40 }, () => live(room, room.editKey));
+    await until(() => editors.every((e) => e.synced));
+    let heard = 0;
+    const listener = editors[0]!;
+    listener.doc.on('update', (_: Uint8Array, from: unknown) => (heard += Number(from !== null)));
+    listener.who.on('update', () => heard++);
+    const began = Date.now();
+    for (let i = 0; i < 40; i++) {
+      for (const e of editors.slice(1, 11)) {
+        e.text.insert(0, 'x');
+        e.who.setLocalStateField('step', i);
+      }
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    await until(() => editors.every((e) => e.text.length === 400));
+    // 400 edits and 400 moves were made. Two messages can go out each 50 ms.
+    expect(heard).toBeLessThanOrEqual(((Date.now() - began) / 50 + 2) * 2);
+    const [late, owner] = [live(room, room.editKey), live(room, room.ownerKey)];
+    await until(() => owner.synced);
+    expect(late.synced).toBe(false);
+    for (const e of [...editors, late, owner]) e.close();
+  });
   it('passes on what a watcher says only about themselves', async () => {
     const room = await make();
     const editor = live(room);

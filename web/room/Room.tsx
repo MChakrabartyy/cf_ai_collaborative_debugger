@@ -144,6 +144,9 @@ export default function Room({ id, link: key }: { id: string; link: string }) {
   const keepReply = async (reply: Reply) => {
     if (!run) return;
     put.note(await call<Note>('/notes', { body: { by: 'Claude', text: reply.text, runId: run.id, step: reply.step, kind: 'assistant' } }));
+    // A newer run may have opened since the question was asked, and the answer is about this one.
+    asked.current++;
+    setRun(run);
     onStep(reply.step);
     if (!reply.fix) return;
     // If the code has moved on, the fix no longer fits and the note is enough.
