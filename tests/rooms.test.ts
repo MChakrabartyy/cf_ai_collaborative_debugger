@@ -197,16 +197,28 @@ describe('accounts', () => {
     const session = set.split(';')[0]!;
 
     expect(await (await go('/api/me', session)).json()).toMatchObject({ user: { login: 'ana' }, signIn: true });
-    const room = { key: 'k'.repeat(22), role: 'edit', title: 'Mine', language: 'python' };
-    const put = (origin?: string) => go('/api/me/rooms/abc', session, { method: 'PUT', body: JSON.stringify(room), headers: origin ? { Origin: origin } : {} });
-    expect((await put('https://elsewhere.example')).status).toBe(403);
-    expect((await put()).status).toBe(204);
-    await go('/api/me/rooms/abc', session, { method: 'PUT', body: JSON.stringify({ ...room, key: 'w'.repeat(22), role: 'watch' }) });
-    expect(await (await go('/api/me/rooms', session)).json()).toMatchObject([{ key: 'w'.repeat(22), role: 'watch' }]);
-    await go('/api/me/rooms/abc', session, { method: 'PUT', body: JSON.stringify({ ...room, key: 'o'.repeat(22), role: 'owner' }) });
-    expect((await put()).status).toBe(204);
-    expect(await (await go('/api/me/rooms', session)).json()).toMatchObject([{ key: 'o'.repeat(22), role: 'owner' }]);
-    expect(await (await go('/api/me/export', session)).json()).toMatchObject({ rooms: [{ id: 'abc', title: 'Mine' }] });
+    const now = Date.now();
+    const room = { id: 'abcdefghij', key: 'k'.repeat(22), role: 'edit', title: 'Mine', language: 'python', openedAt: now - 9_000 };
+    const put = (rooms: object[], origin?: string) => go('/api/me/rooms', session, { method: 'PUT', body: JSON.stringify({ rooms }), headers: origin ? { Origin: origin } : {} });
+    const list = async () => (await go('/api/me/rooms', session)).json();
+    expect((await put([room], 'https://elsewhere.example')).status).toBe(403);
+    expect((await put([room, { ...room, id: 'klmnopqrst', openedAt: now + 9e9 }])).status).toBe(204);
+    const [future] = (await list()) as { openedAt: number }[];
+    expect(future!.openedAt).toBeLessThan(now + 60_000);
+    expect((await go('/api/me/rooms/klmnopqrst', session, { method: 'DELETE' })).status).toBe(204);
+    // An older visit changes nothing, a newer one replaces the link, and an owner's link always stays.
+    await put([{ ...room, key: 'x'.repeat(22), openedAt: now - 10_000 }]);
+    expect(await list()).toMatchObject([{ key: room.key, role: 'edit' }]);
+    await put([{ ...room, key: 'w'.repeat(22), role: 'watch', openedAt: now - 8_000 }]);
+    expect(await list()).toMatchObject([{ key: 'w'.repeat(22), role: 'watch' }]);
+    await put([{ ...room, key: 'o'.repeat(22), role: 'owner', openedAt: now - 9_500 }]);
+    await put([{ ...room, openedAt: now - 7_000 }]);
+    expect(await list()).toMatchObject([{ key: 'o'.repeat(22), role: 'owner', openedAt: now - 7_000 }]);
+    const many = Array.from({ length: 100 }, () => room);
+    const saves = [];
+    for (let i = 0; i < 5; i++) saves.push((await put(many)).status);
+    expect(saves).toEqual([204, 204, 204, 204, 429]);
+    expect(await (await go('/api/me/export', session)).json()).toMatchObject({ rooms: [{ id: 'abcdefghij', title: 'Mine' }] });
     expect((await go('/api/me/rooms')).status).toBe(401);
     expect((await go('/api/me', session, { method: 'DELETE' })).status).toBe(204);
     expect(await (await go('/api/me', session)).json()).toMatchObject({ user: null });

@@ -1,7 +1,27 @@
-import { expect, it } from 'vitest';
-import { mergeRooms, type KnownRoom } from '../web/api';
+import { afterEach, expect, it, vi } from 'vitest';
+import { knownRooms, mergeRooms, rememberRoom, saveRooms, type KnownRoom } from '../web/api';
 
 const known = (id: string, role: KnownRoom['role'], key: string, openedAt: number): KnownRoom => ({ id, role, key, openedAt, title: id, language: 'python' });
+
+afterEach(() => vi.unstubAllGlobals());
+
+it('puts rooms opened before signing in on the account, once', async () => {
+  const store = new Map<string, string>();
+  vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) });
+  const sent: string[][] = [];
+  vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
+    sent.push(JSON.parse(init.body as string).rooms.map((r: KnownRoom) => r.id));
+    return new Response(null, { status: 204 });
+  });
+  rememberRoom(known('a', 'owner', 'here', 1));
+  rememberRoom(known('b', 'watch', 'here', 2));
+  await saveRooms();
+  await saveRooms();
+  rememberRoom(known('a', 'edit', 'here', 3));
+  await saveRooms();
+  expect(sent).toEqual([['b', 'a'], ['a']]);
+  expect(knownRooms().every((r) => r.saved)).toBe(true);
+});
 
 it("keeps the owner's link of a room in the browser and the account, or else the last one that worked", () => {
   const rooms = mergeRooms(

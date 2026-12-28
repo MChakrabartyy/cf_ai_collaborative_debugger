@@ -35,6 +35,8 @@ export interface KnownRoom {
   title: string;
   language: Language;
   openedAt: number;
+  /** Already on the list of the account that was signed in. */
+  saved?: boolean;
 }
 
 const ROOMS = 'collabcode.rooms';
@@ -72,6 +74,14 @@ export function mergeRooms(here: KnownRoom[], saved: KnownRoom[]): KnownRoom[] {
     rooms.set(s.id, other?.role === 'owner' ? { ...last, key: other.key, role: 'owner' } : last);
   }
   return [...rooms.values()].sort((a, b) => b.openedAt - a.openedAt);
+}
+/** Puts the rooms this browser opened since the last time, signed in or not, on the account's list. */
+export async function saveRooms(): Promise<void> {
+  const rooms = knownRooms().filter((r) => !r.saved);
+  if (rooms.length === 0) return;
+  await api('/me/rooms', { method: 'PUT', body: { rooms } });
+  const sent = new Map(rooms.map((r) => [r.id, r.openedAt]));
+  write(ROOMS, knownRooms().map((r) => (sent.get(r.id) === r.openedAt ? { ...r, saved: true } : r)));
 }
 export const forgetRoom = (id: string) => write(ROOMS, knownRooms().filter((r) => r.id !== id));
 export const savedName = () => read<string>(NAME, '');

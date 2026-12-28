@@ -8,6 +8,8 @@ import { network } from './network';
  * midnight UTC, and never costs anything.
  */
 export const PER_DAY = { rooms: 600, replays: 300, accounts: 200 };
+/** Rooms written to the lists that accounts keep. */
+export const SAVES_PER_DAY = { account: 500, total: 10_000 };
 export const PER_VISITOR = { rooms: 60, replays: 30 };
 /** For one visitor. */
 export const PER_MINUTE = { requests: 240, rooms: 20 };
@@ -17,14 +19,14 @@ export const callerOf = (request: Request) => network(request.headers.get('CF-Co
 
 const today = () => new Date().toISOString().slice(0, 10);
 
-/** Counts one use and says whether it is still within the limit. */
-async function withinDay(env: Pick<Env, 'DB'>, what: string, limit: number): Promise<boolean> {
+/** Counts some uses, unless they would go over the limit, and says whether they fitted. */
+async function withinDay(env: Pick<Env, 'DB'>, what: string, limit: number, uses = 1): Promise<boolean> {
   const row = await env.DB.prepare(
-    `INSERT INTO daily (day, what, uses) VALUES (?, ?, 1)
-     ON CONFLICT (day, what) DO UPDATE SET uses = uses + 1 WHERE uses < ?
+    `INSERT INTO daily (day, what, uses) VALUES (?1, ?2, ?3)
+     ON CONFLICT (day, what) DO UPDATE SET uses = uses + ?3 WHERE uses + ?3 <= ?4
      RETURNING uses`,
   )
-    .bind(today(), what, limit)
+    .bind(today(), what, uses, limit)
     .first();
   return row !== null;
 }
@@ -49,6 +51,11 @@ async function countFor(env: Pick<Env, 'DB'>, caller: string, what: keyof typeof
 }
 export const countRoomFor = (env: Pick<Env, 'DB'>, caller: string) => countFor(env, caller, 'rooms');
 export const countReplayFor = (env: Pick<Env, 'DB'>, caller: string) => countFor(env, caller, 'replays');
+
+export async function countSaves(env: Pick<Env, 'DB'>, userId: string, rooms: number): Promise<void> {
+  if (await withinDay(env, `saves ${userId}`, SAVES_PER_DAY.account, rooms) && await withinDay(env, 'saves', SAVES_PER_DAY.total, rooms)) return;
+  throw new Refusal(429, 'Your list of rooms has changed too often today. It is still kept in this browser.');
+}
 
 /** How many counters share the work. Fixed, so what they store cannot grow with the number of visitors. */
 const COUNTERS = 32;

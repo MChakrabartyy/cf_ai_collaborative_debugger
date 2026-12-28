@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Change, LiveEvent, Note, RoomView, RunSummary } from '../../shared/api';
 import type { Run } from '../../shared/trace';
-import { api, forgetRoom, rememberRoom } from '../api';
+import { api, forgetRoom, rememberRoom, saveRooms } from '../api';
 import { LiveRoom } from '../live';
 
 export interface Person {
@@ -33,9 +33,8 @@ export function useRoom(id: string, key: string, name: string, signedIn: boolean
   const load = useCallback(
     () => call<RoomView>('').then((v) => {
       setView(v);
-      const entry = { id, key, role: v.role, title: v.title, language: v.language };
-      rememberRoom({ ...entry, openedAt: Date.now() });
-      if (signedIn) void api(`/me/rooms/${id}`, { method: 'PUT', body: { key, role: v.role, title: v.title, language: v.language } }).catch(() => {});
+      rememberRoom({ id, key, role: v.role, title: v.title, language: v.language, openedAt: Date.now() });
+      if (signedIn) void saveRooms().catch(() => {});
     }),
     [call, id, key, signedIn],
   );

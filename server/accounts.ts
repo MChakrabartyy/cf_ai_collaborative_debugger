@@ -3,7 +3,7 @@ import { getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
 import type { Env } from './env';
 import { randomId, readJson, Refusal, sha256 } from './http';
-import { countToday } from './limits';
+import { countToday, countSaves } from './limits';
 
 /**
  * Accounts are optional. Signing in with GitHub only keeps a list of rooms, so
@@ -125,31 +125,40 @@ const listRooms = (c: Context<App>, user: User) =>
 
 accounts.get('/me/rooms', async (c) => c.json(await listRooms(c, await requireUser(c))));
 
-accounts.put('/me/rooms/:id', async (c) => {
+/** The rooms a browser has opened since it last saved them here. */
+accounts.put('/me/rooms', async (c) => {
   const user = await requireUser(c);
-  const room = await readJson(c.req.raw, z.object({
-    key: z.string().min(10).max(64),
-    role: z.enum(['owner', 'edit', 'watch']),
-    title: z.string().max(80),
-    language: z.enum(['javascript', 'python']),
+  const { rooms } = await readJson(c.req.raw, z.object({
+    rooms: z.array(z.object({
+      id: z.string().regex(/^\w{10}$/),
+      key: z.string().min(10).max(64),
+      role: z.enum(['owner', 'edit', 'watch']),
+      title: z.string().max(80),
+      language: z.enum(['javascript', 'python']),
+      openedAt: z.number().int().min(0),
+    })).min(1).max(100),
   }));
+  await countSaves(c.env, user.id, rooms.length);
   // The owner's link stays, because it can't be reset. Any other link gives way to the one that worked last.
-  await c.env.DB.prepare(
+  const keep = "excluded.role <> 'owner' AND (user_rooms.role = 'owner' OR excluded.opened_at < user_rooms.opened_at)";
+  const older = 'excluded.opened_at < user_rooms.opened_at';
+  const save = c.env.DB.prepare(
     `INSERT INTO user_rooms (user_id, room_id, key, role, title, language, opened_at) VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (user_id, room_id) DO UPDATE SET
-       key = CASE WHEN user_rooms.role = 'owner' AND excluded.role <> 'owner' THEN user_rooms.key ELSE excluded.key END,
-       role = CASE WHEN user_rooms.role = 'owner' THEN 'owner' ELSE excluded.role END,
-       title = excluded.title,
-       language = excluded.language, opened_at = excluded.opened_at`,
-  )
-    .bind(user.id, c.req.param('id'), room.key, room.role, room.title, room.language, Date.now())
-    .run();
-  await c.env.DB.prepare(
-    `DELETE FROM user_rooms WHERE user_id = ?1 AND room_id NOT IN
-      (SELECT room_id FROM user_rooms WHERE user_id = ?1 ORDER BY opened_at DESC LIMIT 300)`,
-  )
-    .bind(user.id)
-    .run();
+       key = CASE WHEN ${keep} THEN user_rooms.key ELSE excluded.key END,
+       role = CASE WHEN ${keep} THEN user_rooms.role ELSE excluded.role END,
+       title = CASE WHEN ${older} THEN user_rooms.title ELSE excluded.title END,
+       language = CASE WHEN ${older} THEN user_rooms.language ELSE excluded.language END,
+       opened_at = max(user_rooms.opened_at, excluded.opened_at)`,
+  );
+  const now = Date.now();
+  await c.env.DB.batch([
+    ...rooms.map((r) => save.bind(user.id, r.id, r.key, r.role, r.title, r.language, Math.min(r.openedAt, now))),
+    c.env.DB.prepare(
+      `DELETE FROM user_rooms WHERE user_id = ?1 AND room_id NOT IN
+        (SELECT room_id FROM user_rooms WHERE user_id = ?1 ORDER BY opened_at DESC LIMIT 300)`,
+    ).bind(user.id),
+  ]);
   return c.body(null, 204);
 });
 
