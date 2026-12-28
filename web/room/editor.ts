@@ -29,10 +29,10 @@ const runningLine = StateField.define<DecorationSet>({
 });
 
 const colours = HighlightStyle.define([
-  { tag: tags.comment, color: '#6a6671', fontStyle: 'italic' },
-  { tag: [tags.keyword, tags.operatorKeyword], color: '#1f4fd8' },
-  { tag: [tags.string, tags.special(tags.string)], color: '#8a4b00' },
-  { tag: [tags.number, tags.bool, tags.null], color: '#7a1fa2' },
+  { tag: tags.comment, color: '#84908c', fontStyle: 'italic' },
+  { tag: [tags.keyword, tags.operatorKeyword], color: '#50fdd8' },
+  { tag: [tags.string, tags.special(tags.string)], color: '#f3c48f' },
+  { tag: [tags.number, tags.bool, tags.null], color: '#c9b0ff' },
 ]);
 
 const languages = { javascript: () => javascript({ typescript: true }), python: () => python() };
