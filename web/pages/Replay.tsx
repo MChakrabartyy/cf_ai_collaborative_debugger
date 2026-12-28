@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { endingText, type Replay } from '../../shared/api';
 import { api } from '../api';
-import { Listing, NoteList, Stepper, Tape, useArrowKeys, useSteps, Values } from '../player';
+import { Ide } from '../ide';
+import { inlineValues, Listing, NoteList, useArrowKeys, useSteps } from '../player';
 import { go, Link, useHash, useTitle } from '../router';
-import { ago, Brand, OpenRoom, Page } from '../ui';
+import { ago, languageName, Mark, OpenRoom, Page } from '../ui';
 
 const stepIn = (hash: string) => Math.max(0, Number(hash.match(/step=(\d+)/)?.[1] ?? 1) - 1);
 
@@ -34,24 +35,27 @@ export function ReplayPage({ id }: { id: string }) {
   }
   if (!replay || !steps) return <p className="loading">Loading the replay…</p>;
   const { run } = replay;
+  const line = run.steps[at]?.line ?? (run.ending.kind === 'error' ? run.ending.line : null);
   return (
-    <div className="workspace">
-      <header className="room-header">
-        <Brand />
-        <h1>{replay.title}</h1>
-        <span className="muted">Run by {run.ranBy}, {ago(replay.createdAt)}. {endingText(run.ending)}.</span>
-        <span className="grow" />
-        <OpenRoom room={{ title: replay.title, language: run.language, source: run.source }}>Open this code in a room</OpenRoom>
-      </header>
-      <main id="main" className="panes">
-        <section className="pane code" aria-label="Code"><Listing source={run.source} line={run.steps[at]?.line ?? null} wrong={steps.findings.some((f) => f.step === at)} /></section>
-        <section className="pane" aria-label="Values at this step"><Values steps={steps} at={at} onStep={onStep} /></section>
-        <section className="pane side" aria-label="Notes">
-          <h2>Notes</h2>
-          {replay.notes.length ? <NoteList notes={replay.notes} onStep={onStep} /> : <p className="muted">Nobody left a note on this run.</p>}
-        </section>
-      </main>
-      {total > 0 && <section className="tape" aria-label="Steps"><Stepper steps={steps} at={at} onStep={onStep} /><Tape steps={steps} at={at} onStep={onStep} notes={replay.notes} /></section>}
-    </div>
+    <main className="workspace">
+      <Ide
+        title={(
+          <>
+            <Link href="/" className="ide-home" aria-label="CollabCode home"><Mark /></Link>
+            <h1>{replay.title}</h1>
+            <OpenRoom room={{ title: replay.title, language: run.language, source: run.source }}>Open in a room</OpenRoom>
+          </>
+        )}
+        tabs={<span><em>{run.language === 'python' ? 'PY' : 'JS'}</em>main.{run.language === 'python' ? 'py' : 'js'}</span>}
+        code={<Listing source={run.source} language={run.language} line={line} wrong={steps.findings.some((f) => f.step === at) || total === 0} inline={total > 0 ? inlineValues(steps, at) : ''} />}
+        steps={steps}
+        at={at}
+        onStep={onStep}
+        marks={replay.notes}
+        notes={<><h3>Notes on this run</h3>{replay.notes.length ? <NoteList notes={replay.notes} onStep={onStep} /> : <p className="ide-none">Nobody left a note on this run.</p>}</>}
+        head={<span className="ending">{endingText(run.ending)}</span>}
+        status={() => <><span className="live">Replay</span><span>Run by {run.ranBy}, {ago(replay.createdAt)}</span><span className="end">{line ? `Ln ${line}` : ''}</span><span>{languageName[run.language]}</span></>}
+      />
+    </main>
   );
 }

@@ -12,7 +12,7 @@ export interface Person {
   step: number;
 }
 
-export const COLOURS = ['#1f4fd8', '#b3261e', '#0b7a4b', '#7a1fa2', '#a04a00', '#00677d', '#9c1458', '#4a5a00'];
+export const COLOURS = ['#3a6fe0', '#cc4338', '#1d8558', '#9350cf', '#b05f14', '#167f96', '#c43c7d', '#677714'];
 
 const upsert = <T extends { id: string }>(list: T[], item: T) =>
   list.some((x) => x.id === item.id) ? list.map((x) => (x.id === item.id ? item : x)) : [...list, item];
