@@ -9,6 +9,7 @@ import { parse, type Comment } from 'acorn';
  *   __f.l = 4;                    the line that is about to run
  *   __f.s(4, {x: () => x}, 'line')  a step, after the line ran
  *   __f.v(4, value, {...}, 'test')  a step that also passes a value through
+ *   __f.n(g, 'name')              a function that had to be declared under another name
  *   __f.r(await __f.w(value))     a pause, so other calls are not taken for this one's
  */
 
@@ -160,6 +161,7 @@ export function instrument(source: string): { code: string; me: string } {
     if (node.body.type === 'BlockStatement') {
       collectVars(node.body, inner.names);
       put(node.body.start + 1, open);
+      shareNames(node.body);
       statements(node.body.body, inner);
       put(node.body.end - 1, close);
     } else {
@@ -172,6 +174,23 @@ export function instrument(source: string): { code: string; me: string } {
       visit(node.body, inner);
       put(node.end, `)),${seen(inner)},'return');${close}}`);
     }
+  }
+
+  /**
+   * Inside the inserted block a function may no longer share its name with a var
+   * or another function, as it may directly inside a function. So it gets a name
+   * of its own there, and a var with the shared name starts out holding it.
+   */
+  function shareNames(block: Node) {
+    const taken = new Set<string>();
+    collectVars(block, taken);
+    const declared: Node[] = block.body.filter((n: Node) => n.type === 'FunctionDeclaration');
+    const count = (name: string) => declared.filter((n) => n.id.name === name).length;
+    declared.filter((n) => taken.has(n.id.name) || count(n.id.name) > 1).forEach((n, i) => {
+      const { name, end } = n.id;
+      put(block.start + 1, `var ${name}=${me}.n(${name}${me}${i},'${name}');`);
+      put(end, `${me}${i}`);
+    });
   }
 
   function visit(node: Node, scope: Scope, name = 'function'): void {

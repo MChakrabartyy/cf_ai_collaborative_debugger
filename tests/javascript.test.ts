@@ -12,6 +12,19 @@ const brief = (r: Recording) =>
   );
 
 describe('JavaScript steps', () => {
+  it('lets a function share its name with a var or another function', async () => {
+    const r = await run(`function f() { var g = 1; function g() {} return g; }
+function h() { function a() { return 1; } function a() { return a.name + 2; } return a(); }
+const k = (b) => { function b() { return this === undefined; } if (true) { var b; } return b(); };
+console.log(f(), h(), k(0));`);
+    expect([r.ending, r.output]).toEqual([{ kind: 'finished' }, ['1 a2 true']]);
+  });
+
+  it('waits for what a timer awaited', async () => {
+    const r = await run('setTimeout(async () => { for (let i = 0; i < 20; i++) await i; console.log("late"); setTimeout(() => console.log("later"), 5); }, 10);');
+    expect([r.ending, r.output]).toEqual([{ kind: 'finished' }, ['late', 'later']]);
+  });
+
   it('leaves every name in the program alone', async () => {
     for (const name of ['__f', '__c', '__e', '__fc', '___f', '\\u005f_f']) {
       const r = await recordJavaScript(`function f(${name}) { try { throw ${name} + 1 } catch (e) { return e } }\nconst ${name} = 1;\nconst g = (x) => ${name} + x;\nconsole.log(f(1), g(2), ${name});`);

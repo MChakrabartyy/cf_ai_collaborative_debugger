@@ -154,6 +154,10 @@ class Frame {
     return frame;
   }
 
+  n<T extends object>(fn: T, name: string): T {
+    return Object.defineProperty(fn, 'name', { value: name, configurable: true });
+  }
+
   exit(): void {
     if (this.paused) this.run.leave();
     else if (this.caller) this.run.current = this.caller;
@@ -202,6 +206,9 @@ class Frame {
   }
 }
 
+/** A browser reports a promise that failed with nobody listening a moment after it happened, not at once. */
+const LAST_WAIT_MS = 25;
+
 /** Timers that the recorder can wait for and switch off. */
 class Timers {
   private readonly live = new Map<number, ReturnType<typeof setTimeout>>();
@@ -238,11 +245,11 @@ class Timers {
     if (this.live.size === 0) this.idle?.();
   };
 
-  /** Resolves once no timer is waiting, including timers set by other timers. */
+  /** Resolves once no timer is waiting, including timers set by other timers, and everything they awaited has run. */
   async settle(): Promise<void> {
     do {
-      await new Promise<void>((done) => later(done, 0));
       if (this.live.size > 0) await new Promise<void>((done) => (this.idle = done));
+      await new Promise<void>((done) => later(done, LAST_WAIT_MS));
     } while (this.live.size > 0);
   }
 

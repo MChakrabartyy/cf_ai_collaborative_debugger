@@ -174,6 +174,11 @@ except BaseException as e:
     await page.context().close();
   });
 
+  it('reports an error thrown later inside a timer', async () => {
+    const { ending } = await printed('setTimeout(async () => { await 0; throw new Error("boom"); }, 10);');
+    expect(ending).toContain('boom');
+  });
+
   it('shows each person where the other is typing', async () => {
     const made = await room({ title: 'Cursors', source: 'console.log(1)' });
     const [ana, ben] = [await person('Ana'), await person('Ben')];
