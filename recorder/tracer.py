@@ -399,6 +399,9 @@ class Recorder:
         elif event == "return":
             # An error that was caught on this line does not take away what the line returns.
             if state["line"] is not None and (not state["raised"] or instruction(frame)[0] == RETURN):
+                if frame.f_code.co_flags & inspect.CO_ASYNC_GENERATOR and instruction(frame) == (YIELD, 0):
+                    # Python hands over an internal wrapper here, which holds only the value. An await has a 1.
+                    arg = next(iter(gc.get_referents(arg)), None)
                 is_call = state["depth"] > 0 and frame.f_code.co_name != "<module>"
                 self.step(frame, state, (arg,) if is_call else None)
             state["line"] = None

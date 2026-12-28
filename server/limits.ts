@@ -1,6 +1,11 @@
-import type { Env } from './env';
 import { Refusal, sha256 } from './http';
 import { network } from './network';
+
+/** What the counting needs from Cloudflare. Spelled out here so that it can be tested without it. */
+export interface Counts {
+  DB: { prepare(sql: string): { bind(...values: (string | number)[]): { first<T>(): Promise<T | null>; run(): Promise<unknown> } } };
+  LIMITS: { getByName(name: string): { allow(key: string, limit: number): Promise<boolean>; forget(): Promise<void> } };
+}
 
 /**
  * Daily totals, kept in the database so every server counts together. They sit
@@ -11,6 +16,8 @@ export const PER_DAY = { rooms: 600, replays: 300, accounts: 200 };
 /** Rooms written to the lists that accounts keep. */
 export const SAVES_PER_DAY = { account: 500, total: 10_000 };
 export const PER_VISITOR = { rooms: 60, replays: 30 };
+/** What one visitor gets once half of a daily total is gone. So a few busy visitors cannot take what is left. */
+export const WHEN_SCARCE = { rooms: 5, replays: 3 };
 /** For one visitor. */
 export const PER_MINUTE = { requests: 240, rooms: 20 };
 
@@ -20,7 +27,7 @@ export const callerOf = (request: Request) => network(request.headers.get('CF-Co
 const today = () => new Date().toISOString().slice(0, 10);
 
 /** Counts some uses, unless they would go over the limit, and says whether they fitted. */
-async function withinDay(env: Pick<Env, 'DB'>, what: string, limit: number, uses = 1): Promise<boolean> {
+async function withinDay(env: Pick<Counts, 'DB'>, what: string, limit: number, uses = 1): Promise<boolean> {
   const row = await env.DB.prepare(
     `INSERT INTO daily (day, what, uses) VALUES (?1, ?2, ?3)
      ON CONFLICT (day, what) DO UPDATE SET uses = uses + ?3 WHERE uses + ?3 <= ?4
@@ -31,7 +38,7 @@ async function withinDay(env: Pick<Env, 'DB'>, what: string, limit: number, uses
   return row !== null;
 }
 
-export async function countToday(env: Pick<Env, 'DB'>, what: keyof typeof PER_DAY): Promise<void> {
+export async function countToday(env: Pick<Counts, 'DB'>, what: keyof typeof PER_DAY): Promise<void> {
   if (await withinDay(env, what, PER_DAY[what])) return;
   throw new Refusal(429, {
     rooms: 'CollabCode has made all the new rooms it can today. Rooms that exist still work.',
@@ -41,18 +48,23 @@ export async function countToday(env: Pick<Env, 'DB'>, what: keyof typeof PER_DA
 }
 
 /** One visitor reaches their own limit long before the total, so they cannot use it up for everyone. */
-async function countFor(env: Pick<Env, 'DB'>, caller: string, what: keyof typeof PER_VISITOR): Promise<void> {
+async function countFor(env: Pick<Counts, 'DB'>, caller: string, what: keyof typeof PER_VISITOR): Promise<void> {
   // A hash that changes every day, so no address is stored.
   const visitor = (await sha256(`${today()} ${caller}`)).slice(0, 24);
-  if (!(await withinDay(env, `${what} ${visitor}`, PER_VISITOR[what]))) {
-    throw new Refusal(429, `You have made ${PER_VISITOR[what]} ${what} today, which is the most for one day.`);
+  const total = await env.DB.prepare('SELECT uses FROM daily WHERE day = ? AND what = ?').bind(today(), what).first<{ uses: number }>();
+  const scarce = (total?.uses ?? 0) >= PER_DAY[what] / 2;
+  const most = (scarce ? WHEN_SCARCE : PER_VISITOR)[what];
+  if (!(await withinDay(env, `${what} ${visitor}`, most))) {
+    throw new Refusal(429, scarce
+      ? `CollabCode is busy today, so one person can make ${most} ${what}. You have reached that. Try again tomorrow.`
+      : `You have made ${most} ${what} today, which is the most for one day.`);
   }
   await countToday(env, what);
 }
-export const countRoomFor = (env: Pick<Env, 'DB'>, caller: string) => countFor(env, caller, 'rooms');
-export const countReplayFor = (env: Pick<Env, 'DB'>, caller: string) => countFor(env, caller, 'replays');
+export const countRoomFor = (env: Pick<Counts, 'DB'>, caller: string) => countFor(env, caller, 'rooms');
+export const countReplayFor = (env: Pick<Counts, 'DB'>, caller: string) => countFor(env, caller, 'replays');
 
-export async function countSaves(env: Pick<Env, 'DB'>, userId: string, rooms: number): Promise<void> {
+export async function countSaves(env: Pick<Counts, 'DB'>, userId: string, rooms: number): Promise<void> {
   if (await withinDay(env, `saves ${userId}`, SAVES_PER_DAY.account, rooms) && await withinDay(env, 'saves', SAVES_PER_DAY.total, rooms)) return;
   throw new Refusal(429, 'Your list of rooms has changed too often today. It is still kept in this browser.');
 }
@@ -63,7 +75,7 @@ const COUNTERS = 32;
 const refused = new Map<string, number>();
 
 /** Every request counts. A new room counts here and in the daily totals. */
-export async function slowDown(env: Pick<Env, 'LIMITS'>, what: keyof typeof PER_MINUTE, caller: string): Promise<void> {
+export async function slowDown(env: Pick<Counts, 'LIMITS'>, what: keyof typeof PER_MINUTE, caller: string): Promise<void> {
   const visitor = (await sha256(`${today()} ${caller}`)).slice(0, 24);
   const key = `${what} ${visitor}`;
   const minute = Math.floor(Date.now() / 60_000);
@@ -77,7 +89,7 @@ export async function slowDown(env: Pick<Env, 'LIMITS'>, what: keyof typeof PER_
 }
 
 /** Yesterday's counters are no use to anyone. */
-export async function forgetOldCounts(env: Pick<Env, 'DB' | 'LIMITS'>): Promise<void> {
+export async function forgetOldCounts(env: Counts): Promise<void> {
   await env.DB.prepare('DELETE FROM daily WHERE day < ?').bind(today()).run();
   await Promise.all(Array.from({ length: COUNTERS }, (_, i) => env.LIMITS.getByName(String(i)).forget()));
 }

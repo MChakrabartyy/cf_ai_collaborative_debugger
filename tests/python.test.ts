@@ -190,6 +190,28 @@ print(events)`);
     expect(new Set(refs).size).toBe(5);
     expect(new Set(r.steps.filter((s) => s.fn === 'g').map((s) => s.frame)).size).toBe(1);
   });
+  it('records what an async generator yields, and not how Python wraps it', () => {
+    const r = run(`class Wait:
+    def __await__(self):
+        yield "waiting"
+async def gen():
+    yield 7
+    await Wait()
+    yield [1, None]
+    yield
+async def main():
+    async for x in gen():
+        print(x)
+it = main()
+it.send(None)
+try:
+    it.send(None)
+except StopIteration:
+    pass`);
+    expect(r.output).toEqual(['7', '[1, None]', 'None']);
+    const yields = r.steps.filter((s) => s.fn === 'gen' && s.event === 'return').map((s) => s.result!.text);
+    expect(yields).toEqual(['7', "'waiting'", '[1, None]', 'None', 'None']);
+  });
   it('stops before a recording is too large to save', () => {
     const programs = ['"\\x00" * 2000', '"\\u4e2d" * 2000', '"\\ud800" * 2000'].map((text) => `for i in range(400):\n    print(${text})`);
     const name = '\u754c'.repeat(200);

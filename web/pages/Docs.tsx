@@ -69,7 +69,7 @@ export function Docs() {
         </table>
       </div>
       <h2>Errors and limits</h2>
-      <p>An error comes back as <code>{'{"error": "a sentence you can show"}'}</code> with a matching status. A missing room and a wrong key both give 404. You can make 240 requests and 20 rooms a minute, and 60 rooms a day. Past that you get 429.</p>
+      <p>An error comes back as <code>{'{"error": "a sentence you can show"}'}</code> with a matching status. A missing room and a wrong key both give 404. You can make 240 requests and 20 rooms a minute, and 60 rooms a day. On a day when half of all new rooms are gone, that becomes 5. Past that you get 429.</p>
     </Page>
   );
 }
