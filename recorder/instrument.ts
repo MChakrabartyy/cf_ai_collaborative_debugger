@@ -247,10 +247,13 @@ export function instrument(source: string): { code: string; me: string } {
         const line = lineOf(node);
         return body(node.body, inner, `${me}.l=${line};${me}.s(${line},${seen(inner)},'loop');`);
       }
-      case 'LabeledStatement':
-        // A continue needs its label directly on the loop.
-        if (LOOPS.has(node.body.type)) return visit(node.body, scope);
-        return body(node.body, scope);
+      case 'LabeledStatement': {
+        let target = node.body;
+        while (target.type === 'LabeledStatement') target = target.body;
+        // A continue needs its label directly on the loop, or on that loop's other labels.
+        if (LOOPS.has(target.type)) return visit(target, scope);
+        return body(target, scope);
+      }
       case 'SwitchStatement': {
         passThrough(node.discriminant, scope, 'test');
         const inner = child(scope);

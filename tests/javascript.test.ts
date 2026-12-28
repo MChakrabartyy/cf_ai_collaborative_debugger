@@ -145,6 +145,7 @@ describe('JavaScript that is hard to rewrite', () => {
     ['arrow returning an arrow', 'const add = a => b => a + b\nconsole.log(add(1)(2))', ['3']],
     ['async arrow', 'const f = async (x) => (await x) + 1;\nconsole.log(await f(Promise.resolve(1)))', ['2']],
     ['labels', 'outer: for (const a of [1, 2]) { for (const b of [1, 2]) { if (b === 2) continue outer; console.log(a, b) } }', ['1 1', '2 1']],
+    ['two labels on one loop', 'let n = 0; outer: inner: for (let i = 0; i < 2; i++) { n++; continue outer; } a: b: { n++; break a }\nconsole.log(n)', ['3']],
     ['switch', 'function f(x) { switch (x) { case 1: return "one"; default: { break } } return }\nconsole.log(f(1), f(2))', ['one undefined']],
     ['generator', 'function* g() { const got = yield 1; yield got * 2 }\nconst it = g(); it.next();\nconsole.log(it.next(4).value)', ['8']],
     ['inner generator', 'function* a() { try { const x = yield 1; console.log(x); yield 2 } finally { console.log("closed") } return 3 }\nfunction* g() { const r = yield* a(); console.log(r); yield* "z" }\nconst it = g(); it.next(); it.next("in"); it.return(9);\nconsole.log([...g()])', ['in', 'closed', 'undefined', 'closed', '3', '[1, 2, "z"]']],
