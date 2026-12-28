@@ -84,6 +84,31 @@ describe('rooms', () => {
     expect(data.source).toBe('offline middle online');
   });
 
+  it('stays open when the whole text is replaced again and again', async () => {
+    const room = await make();
+    const a = live(room);
+    await until(() => a.synced);
+    let drops = 0;
+    a.subscribe(() => void (a.status === 'offline' && drops++));
+    // 2.4 MB of history for a text that never passes 40 KB.
+    for (let i = 0; i < 60; i++) {
+      a.doc.transact(() => {
+        a.text.delete(0, a.text.length);
+        a.text.insert(0, String.fromCharCode(97 + (i % 26)).repeat(40_000));
+      });
+      if (i % 10 === 9) await until(() => a.saved);
+    }
+    await until(() => a.saved);
+    expect(drops).toBe(0);
+    a.doc.transact(() => {
+      a.text.delete(0, a.text.length);
+      a.text.insert(0, 'short again');
+    });
+    await until(() => a.saved);
+    a.close();
+    expect((await api<RoomView>(`/api/rooms/${room.id}`, { key: room.watchKey })).data.source).toBe('short again');
+  });
+
   it('shows who is here and removes them when they leave', async () => {
     const room = await make();
     const [a, b] = [live(room), live(room, room.watchKey)];

@@ -385,6 +385,8 @@ export class RoomObject extends DurableObject<Env> {
         sync.readSyncStep1(decoder, reply, doc);
         ws.send(encoding.toUint8Array(reply));
       } else if (role !== 'watch') {
+        // Most of a long history is text that was replaced since, so drop that before saying no.
+        if (this.docBytes > MAX_DOC_BYTES) this.compact();
         if (this.docBytes > MAX_DOC_BYTES) return ws.close(1009, 'room is full');
         Y.applyUpdate(doc, decoding.readVarUint8Array(decoder), ws);
       }
@@ -457,6 +459,7 @@ export class RoomObject extends DurableObject<Env> {
       sync.writeUpdate(out, update);
       this.relay(encoding.toUint8Array(out), origin);
       this.unsaved.push(update);
+      this.docBytes += update.byteLength;
       // One write for a second of typing, to stay inside the free allowance.
       this.saving ??= setTimeout(() => this.save(), 1000);
     });
@@ -468,18 +471,28 @@ export class RoomObject extends DurableObject<Env> {
     if (this.saving) clearTimeout(this.saving);
     this.saving = null;
     if (this.unsaved.length === 0 || !this.exists()) return;
-    const update = Y.mergeUpdates(this.unsaved);
+    if (this.docBytes > MAX_DOC_BYTES || this.savedParts() >= 50) return this.compact();
+    this.sql.exec('INSERT INTO doc (data) VALUES (?)', Y.mergeUpdates(this.unsaved));
     this.unsaved = [];
-    this.docBytes += update.byteLength;
-    const { n } = this.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM doc').one();
-    if (n >= 50) {
+    this.send({ type: 'saved' });
+  }
+
+  private savedParts(): number {
+    return this.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM doc').one().n;
+  }
+
+  /** Stores the text as one part, without what was deleted from it. */
+  private compact(): void {
+    if (!this.exists() || (this.unsaved.length === 0 && this.savedParts() <= 1)) return;
+    const whole = Y.encodeStateAsUpdate(this.document());
+    this.ctx.storage.transactionSync(() => {
       this.sql.exec('DELETE FROM doc');
-      const whole = Y.encodeStateAsUpdate(this.document());
-      this.docBytes = whole.byteLength;
       this.sql.exec('INSERT INTO doc (data) VALUES (?)', whole);
-    } else {
-      this.sql.exec('INSERT INTO doc (data) VALUES (?)', update);
-    }
+    });
+    if (this.saving) clearTimeout(this.saving);
+    this.saving = null;
+    this.docBytes = whole.byteLength;
+    this.unsaved = [];
     this.send({ type: 'saved' });
   }
 
