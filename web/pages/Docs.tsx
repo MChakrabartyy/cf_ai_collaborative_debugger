@@ -37,10 +37,7 @@ const CALLS: [string, string, string, ReactNode][] = [
 export function Docs() {
   useTitle('API and MCP');
   return (
-    <Page>
-      <h1>API and MCP</h1>
-      <p className="lead">Everything a room does on screen is also an API call. Assistants get the same through MCP, minus the parts that should stay with people.</p>
-
+    <Page title="API and MCP" lead="Make rooms from a script, or let an assistant read one.">
       <h2 id="mcp">Connect an assistant</h2>
       <p>The MCP server is at <code>{site}/mcp</code>. It needs no key. In Claude Code:</p>
       <pre tabIndex={0}>{`claude mcp add --transport http collabcode ${site}/mcp`}</pre>

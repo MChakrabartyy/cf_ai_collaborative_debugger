@@ -345,12 +345,40 @@ except BaseException as e:
     expect(JSON.stringify(await page.context().storageState())).not.toContain('sk-ant');
   });
 
+  it('opens the starter program from the home page, and it is broken as it says', async () => {
+    for (const [language, output] of [['JavaScript or TypeScript', '0453025 minutes'], ['Python', '25 minutes']] as const) {
+      const page = await person('Ana');
+      await page.goto(server.url);
+      await page.getByRole('radio', { name: language }).check();
+      await page.getByRole('button', { name: 'Open this in a room' }).click();
+      await page.getByRole('button', { name: 'Run', exact: true }).click();
+      await page.locator('.cell').last().click({ timeout: 40_000 });
+      await expect.poll(() => page.locator('.output').innerText()).toBe(output);
+    }
+  });
+
+  it('answers a press, and jumps the demo from a value to its step', async () => {
+    const page = await person('Ana');
+    await page.goto(server.url);
+    const value = page.locator('.life button').last();
+    await value.hover();
+    await page.mouse.down();
+    await expect.poll(() => value.evaluate((el) => 'press' in el.dataset && Number(getComputedStyle(el).scale) < 1)).toBe(true);
+    await page.mouse.up();
+    await expect.poll(() => value.evaluate((el) => 'press' in el.dataset)).toBe(false);
+    expect(await page.locator('.demo .values h2').innerText()).toBe('sum became "122835"');
+  });
+
   it('opens every page on a phone and a laptop without errors or sideways scrolling', async () => {
     for (const width of [360, 1300]) {
       const page = await person('Ana', width);
       for (const path of ['/', '/new', '/practice', '/rooms', '/docs', '/limits', '/privacy', '/status', '/account', '/nowhere', '/r/aaaaaaaaaa#k=wrong', '/replay/none']) {
         await page.goto(server.url + path);
         await page.locator('h1').waitFor();
+        // The real address is longer than localhost, and has to fit as well.
+        await page.evaluate(() => {
+          for (const code of document.querySelectorAll('p code')) code.textContent = code.textContent!.replace(location.origin, `https://${'long'.repeat(12)}.example.com`);
+        });
         expect(await page.evaluate(() => document.documentElement.scrollWidth), `${path} at ${width}`).toBeLessThanOrEqual(width);
       }
     }

@@ -10,6 +10,8 @@ export interface PracticeBug {
   symptom: string;
   source: string;
   expected: string[];
+  /** What it prints as written, short enough for a heading. */
+  printed: string;
   /** The step to find: the first step on this line where the test holds. */
   answer: { line: number; at?: { name: string; text: string }; why: string };
   fixed: string;
@@ -37,6 +39,7 @@ const cart = [
 ];
 console.log(total(cart));
 `,
+    printed: '122835',
     expected: ['75'],
     answer: {
       line: 4,
@@ -73,6 +76,7 @@ for (let i = 0; i <= readings.length; i++) {
 }
 console.log(sum / readings.length);
 `,
+    printed: 'NaN',
     expected: ['20'],
     answer: {
       line: 5,
@@ -99,6 +103,7 @@ scores.sort();
 scores.reverse();
 console.log("Best:", scores[0]);
 `,
+    printed: 'Best: 95',
     expected: ['Best: 110'],
     answer: {
       line: 2,
@@ -127,6 +132,7 @@ const order = { items: 40, shipping: 0 };
 const total = order.items + shippingFor(order);
 console.log(total);
 `,
+    printed: '45',
     expected: ['40'],
     answer: {
       line: 2,
@@ -155,6 +161,7 @@ const draft = saved;
 draft.title = "Trip to Lisbon";
 console.log(saved.title);
 `,
+    printed: 'Trip to Lisbon',
     expected: ['Trip'],
     answer: {
       line: 3,
@@ -179,6 +186,7 @@ console.log(saved.title);
 const user = loadUser(7);
 console.log("Hello, " + user.name);
 `,
+    printed: 'Hello, undefined',
     expected: ['Hello, Ana'],
     answer: {
       line: 5,
@@ -208,6 +216,7 @@ for (const night of nights) {
 }
 console.log(warmest);
 `,
+    printed: '0',
     expected: ['-3'],
     answer: {
       line: 3,
@@ -238,6 +247,7 @@ ana = add("apples")
 ben = add("bread")
 print(ben)
 `,
+    printed: "['apples', 'bread']",
     expected: ["['bread']"],
     answer: {
       line: 2,
@@ -264,6 +274,7 @@ print(ben)
 guests = guests.sort()
 print(guests[0])
 `,
+    printed: 'An error',
     expected: ['Ada'],
     answer: {
       line: 2,
@@ -286,6 +297,7 @@ for n in numbers:
         numbers.remove(n)
 print(numbers)
 `,
+    printed: '[1, 4, 5]',
     expected: ['[1, 5]'],
     answer: {
       line: 4,
@@ -311,6 +323,7 @@ if jar == 1:
 else:
     print("Not a dollar:", jar)
 `,
+    printed: 'Not a dollar: 0.9999999999999999',
     expected: ['A full dollar'],
     answer: {
       line: 3,
@@ -339,6 +352,7 @@ while count > 0:
     count - 1
 print("Go")
 `,
+    printed: '3 3 3 3 3 …',
     expected: ['3', '2', '1', 'Go'],
     answer: {
       line: 4,
@@ -362,6 +376,7 @@ print("Go")
 
 print(is_leap(1900), is_leap(2000))
 `,
+    printed: 'True True',
     expected: ['False True'],
     answer: {
       line: 2,

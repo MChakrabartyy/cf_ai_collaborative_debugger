@@ -4,9 +4,7 @@ import { Page, REPO } from '../ui';
 export function Limits() {
   useTitle('What it does not do');
   return (
-    <Page narrow>
-      <h1>What CollabCode does not do</h1>
-      <p className="lead">It is a tool for one small program and the people looking at it. These are its limits today.</p>
+    <Page narrow title="What CollabCode does not do" lead="It is a tool for one small program and the people looking at it. These are its limits today.">
       <h2>Running code</h2>
       <ul>
         <li>JavaScript, TypeScript and Python only. TypeScript's types are removed before the run, not checked. Python is version 3.14 with its standard library, and no pip packages.</li>
@@ -38,9 +36,7 @@ export function Limits() {
 export function Privacy() {
   useTitle('Privacy');
   return (
-    <Page narrow>
-      <h1>Privacy</h1>
-      <p className="lead">We keep what a room needs to work. There are no ads, no trackers and no analytics.</p>
+    <Page narrow title="Privacy" lead="We keep what a room needs to work. There are no ads, no trackers and no analytics.">
       <h2>Your code</h2>
       <p>Code runs in your own browser, in a sandbox without network access. The code, its recorded runs, notes and suggested changes are stored with the room on Cloudflare, so that other people in the room can see them. Anyone with a room link can read that room, so do not put passwords or customer data in it.</p>
       <h2>When things are deleted</h2>
@@ -63,8 +59,7 @@ export function Privacy() {
 export function NotFound() {
   useTitle('Page not found');
   return (
-    <Page narrow>
-      <h1>There is no page here</h1>
+    <Page narrow title="There is no page here">
       <p>The address may have a typo in it. If someone sent you a room link, check that you copied all of it, including the part after #.</p>
       <Link href="/" className="button">Go to the home page</Link>
     </Page>

@@ -20,6 +20,7 @@ describe.each(PRACTICE)('$slug', (bug) => {
   it('is broken as written, and the fix works', async () => {
     const broken = await run(bug, bug.source);
     expect(broken.output).not.toEqual(bug.expected);
+    if (broken.ending.kind === 'finished') expect(broken.output.join(' / ')).toBe(bug.printed);
     const fixed = await run(bug, bug.fixed);
     expect(fixed.ending).toEqual({ kind: 'finished' });
     expect(fixed.output).toEqual(bug.expected);

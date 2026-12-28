@@ -12,8 +12,7 @@ export function Account() {
     location.assign('/');
   }, (e: Error) => setError(e.message));
   return (
-    <Page narrow>
-      <h1>Account</h1>
+    <Page narrow title="Account">
       {error && <p role="alert" className="error">{error}</p>}
       {!me ? <p>Loading…</p> : me.user ? (
         <>

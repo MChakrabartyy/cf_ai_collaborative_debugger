@@ -3,7 +3,7 @@ import { endingText, type Replay } from '../../shared/api';
 import { api } from '../api';
 import { Listing, NoteList, Stepper, Tape, useArrowKeys, useSteps, Values } from '../player';
 import { go, Link, useHash, useTitle } from '../router';
-import { ago, Header, OpenRoom } from '../ui';
+import { ago, Brand, OpenRoom, Page } from '../ui';
 
 const stepIn = (hash: string) => Math.max(0, Number(hash.match(/step=(\d+)/)?.[1] ?? 1) - 1);
 
@@ -30,14 +30,14 @@ export function ReplayPage({ id }: { id: string }) {
   }, [id]);
 
   if (error) {
-    return <><Header /><main id="main" className="page narrow"><h1>This replay will not open</h1><p>{error}</p><Link href="/">Go to the home page</Link></main></>;
+    return <Page narrow title="This replay will not open"><p>{error}</p><Link href="/">Go to the home page</Link></Page>;
   }
   if (!replay || !steps) return <p className="loading">Loading the replay…</p>;
   const { run } = replay;
   return (
     <div className="workspace">
       <header className="room-header">
-        <Link href="/" className="brand">CollabCode</Link>
+        <Brand />
         <h1>{replay.title}</h1>
         <span className="muted">Run by {run.ranBy}, {ago(replay.createdAt)}. {endingText(run.ending)}.</span>
         <span className="grow" />

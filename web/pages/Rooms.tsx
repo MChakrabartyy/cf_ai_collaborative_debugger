@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, forgetRoom, knownRooms, mergeRooms, saveRooms, type KnownRoom } from '../api';
 import { Link, useTitle } from '../router';
+import { BugRows } from './Practice';
 import { ago, languageName, Page, useMe } from '../ui';
 
 export function Rooms() {
@@ -18,19 +19,18 @@ export function Rooms() {
     setRooms((all) => all.filter((r) => r.id !== id));
   };
   return (
-    <Page>
-      <div className="title-row">
-        <h1>My rooms</h1>
-        <Link href="/new" className="button">Open a room</Link>
-      </div>
-      {me && !me.user && (
-        <p className="lead">
-          These are the rooms this browser has opened.{' '}
-          {me.signIn ? <><a href="/api/auth/github">Sign in with GitHub</a> to find them on your other computers too.</> : 'Keep a room\'s link if you want to open it on another computer.'}
-        </p>
-      )}
+    <Page title="My rooms" lead={me && !me.user && (
+      <>
+        These are the rooms this browser has opened.{' '}
+        {me.signIn ? <><a href="/api/auth/github">Sign in with GitHub</a> to find them on your other computers too.</> : 'Keep a room\'s link if you want to open it on another computer.'}
+      </>
+    )}>
       {rooms.length === 0 ? (
-        <p className="empty">You have not opened a room yet. <Link href="/practice">A practice bug</Link> is a quick way to try one.</p>
+        <>
+          <h2 className="first">Nothing here yet. Start with one of these.</h2>
+          <BugRows slugs={['cart-total', 'missing-user', 'even-numbers']} />
+          <p>Or <Link href="/new">paste your own code</Link>.</p>
+        </>
       ) : (
         <ul className="room-list">
           {rooms.map((r) => (
