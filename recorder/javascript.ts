@@ -132,6 +132,36 @@ class Frame {
     return value;
   }
 
+  /** Passes a `yield*` on, and gives control away each time the inner one hands out a value. */
+  d(inner: any, isAsync: boolean): unknown {
+    let key: typeof Symbol.iterator | typeof Symbol.asyncIterator = Symbol.iterator;
+    let make = isAsync ? inner?.[Symbol.asyncIterator] : null;
+    if (make != null) key = Symbol.asyncIterator;
+    else make = inner?.[key];
+    if (typeof make !== 'function') return inner; // The language has its own error for this.
+    const from = make.call(inner);
+    const { next } = Object(from);
+    const pass = (step: unknown) => (...args: unknown[]) => {
+      this.resume();
+      const result = (step as (...args: unknown[]) => any).apply(from, args);
+      if (isAsync) return this.w(result);
+      return Object(result).done ? result : this.y(result);
+    };
+    const optional = (step: unknown) => (step == null ? undefined : pass(step));
+    return {
+      [key]() {
+        return this;
+      },
+      next: pass(next),
+      get return() {
+        return optional(from.return);
+      },
+      get throw() {
+        return optional(from.throw);
+      },
+    };
+  }
+
   /** Back from an await or a yield. */
   r<T>(value: T): T {
     this.resume();
@@ -161,6 +191,12 @@ class Frame {
   exit(): void {
     if (this.paused) this.run.leave();
     else if (this.caller) this.run.current = this.caller;
+  }
+
+  /** A throw is a new start for an error, even if the program handled the same one before. */
+  t<T>(error: T): T {
+    if (this.run.thrown?.error === error) this.run.thrown = null;
+    return error;
   }
 
   /** Remembers where an error first came from, on its way out. */

@@ -11,6 +11,8 @@ import { parse, type Comment } from 'acorn';
  *   __f.v(4, value, {...}, 'test')  a step that also passes a value through
  *   __f.n(g, 'name')              a function that had to be declared under another name
  *   __f.r(await __f.w(value))     a pause, so other calls are not taken for this one's
+ *   __f.r(yield* __f.d(inner))    the same for each pause of an inner generator
+ *   throw __f.t(error)            a new start for an error that was handled before
  */
 
 // Acorn's node types are a closed union that makes generic walking noisy.
@@ -66,6 +68,10 @@ export function instrument(source: string): { code: string; me: string } {
   const edits: { at: number; text: string }[] = [];
   const put = (at: number, text: string) => edits.push({ at, text });
   const lineOf = (node: Node): number => node.loc.start.line;
+
+  /** Names that a catch around this place gave to its error. */
+  let caught: string[] = [];
+  let isAsync = true;
 
   const top: Scope = { names: new Set(), parent: null, fn: { used: new Set(), usesThis: false } };
   collectVars(program, top.names);
@@ -150,6 +156,13 @@ export function instrument(source: string): { code: string; me: string } {
   }
 
   function func(node: Node, scope: Scope, name: string) {
+    const outer = isAsync;
+    isAsync = node.async;
+    funcBody(node, scope, name);
+    isAsync = outer;
+  }
+
+  function funcBody(node: Node, scope: Scope, name: string) {
     const inner: Scope = { names: new Set(), parent: scope, fn: usage(node) };
     // Inside a named function expression, its own name refers to itself.
     for (const param of node.params) {
@@ -253,9 +266,19 @@ export function instrument(source: string): { code: string; me: string } {
             collectPattern(node.handler.param, inner.names);
             visit(node.handler.param, inner);
           }
+          const outer = caught;
+          caught = node.handler.param?.type === 'Identifier' ? [...caught, node.handler.param.name] : caught;
           visit(node.handler.body, inner);
+          caught = outer;
         }
         return visit(node.finalizer, scope);
+      case 'ThrowStatement':
+        // Throwing on what was just caught keeps the line it came from.
+        if (caught.includes(node.argument.name)) return;
+        put(node.argument.start, `${me}.t((`);
+        visit(node.argument, scope);
+        put(node.argument.end, '))');
+        return;
       case 'ReturnStatement':
         if (node.argument) return passThrough(node.argument, scope, 'return', node);
         put(node.start + 6, ` ${me}.v(${lineOf(node)},undefined,${seen(scope)},'return')`);
@@ -273,10 +296,17 @@ export function instrument(source: string): { code: string; me: string } {
         return visit(node.value, scope, node.key.name ?? String(node.key.value ?? 'function'));
       case 'AwaitExpression':
       case 'YieldExpression':
-        if (node.delegate) break;
         put(node.start, `${me}.r(`);
+        if (node.delegate) {
+          put(node.argument.start, `${me}.d((`);
+          visit(node.argument, scope);
+          put(node.argument.end, `),${isAsync})`);
+          put(node.end, ')');
+          return;
+        }
         // Both words have five letters. What follows may start with a bracket.
-        put(node.start + 5, node.type === 'AwaitExpression' ? ` ${me}.w(` : ` ${me}.y(`);
+        // An async generator also waits at a yield, so it gives control away as an await does.
+        put(node.start + 5, isAsync ? ` ${me}.w(` : ` ${me}.y(`);
         visit(node.argument, scope);
         put(node.end, '))');
         return;
