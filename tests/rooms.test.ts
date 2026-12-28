@@ -1,4 +1,5 @@
 import * as encoding from 'lib0/encoding';
+import { BYTES, visitorOf } from '../server/limits';
 import { network } from '../server/network';
 import { readdirSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -479,6 +480,34 @@ describe('protection', () => {
     }
     expect(answers.filter((s) => s < 300).length).toBeLessThanOrEqual(30);
     expect(answers.at(-1)).toBe(429);
+  });
+  it('counts what an assistant stores for the person who uses it, and still lets an owner reset a link', async () => {
+    const from = '192.0.2.78';
+    const mine = async (change?: number) => {
+      const folder = join(server.state, 'v3/d1/miniflare-D1DatabaseObject');
+      const [file] = readdirSync(folder).filter((f) => f.endsWith('.sqlite') && f !== 'metadata.sqlite');
+      const db = new DatabaseSync(join(folder, file!));
+      const what = `bytes in rooms ${await visitorOf(from)}`;
+      if (change) db.prepare('UPDATE daily SET uses = ? WHERE what = ?').run(change, what);
+      const uses = Number(db.prepare('SELECT uses FROM daily WHERE what = ?').get(what)?.uses ?? 0);
+      db.close();
+      return uses;
+    };
+    const room = (await api<CreatedRoom>('/api/rooms', { body: {}, from: '192.0.2.79' })).data;
+    const client = new Client({ name: 'test', version: '1.0.0' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${server.url}/mcp`), { requestInit: { headers: { 'CF-Connecting-IP': from } } }));
+    const run = (await api<RunSummary>(`/api/rooms/${room.id}/runs`, { key: room.editKey, from: '192.0.2.79', body: { by: 'A', ...(await recordJavaScript('1')) } })).data;
+    const link = `${server.url}/r/${room.id}#k=${room.editKey}`;
+    const add = () => client.callTool({ name: 'add_note', arguments: { link, run: run.id, step: 1, author: 'Bot', text: 'n'.repeat(1_900) } });
+    for (let i = 0; i < 60; i++) expect(await add()).not.toHaveProperty('isError');
+    expect(await mine()).toBeGreaterThan(0);
+
+    await mine(BYTES.rooms.visitor);
+    let refused = false;
+    for (let i = 0; i < 80 && !refused; i++) refused = !!(await add()).isError;
+    expect(refused).toBe(true);
+    expect((await api(`/api/rooms/${room.id}/links/edit/reset`, { key: room.ownerKey, method: 'POST', from })).status).toBe(200);
+    await client.close();
   });
   it('counts the space that runs take, and gives it back with the room', async () => {
     const kept = () => {

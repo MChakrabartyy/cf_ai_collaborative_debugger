@@ -281,8 +281,6 @@ export class RoomObject extends DurableObject<Env> {
         : bearer(c.req.raw);
       c.set('role', this.roleFor(key));
       await this.keepAlive();
-      // Notes and changes are small, so the next one pays for the last.
-      if (c.req.method === 'POST') await this.pay(await visitorOf(callerOf(c.req.raw)));
       await next();
     });
     const can = (role: Role, need: 'edit' | 'owner') => {
@@ -415,6 +413,8 @@ export class RoomObject extends DurableObject<Env> {
     app.post('/notes', async (c) => {
       can(c.get('role'), 'edit');
       const body = await readJson(c.req.raw, NoteBody);
+      // Notes and changes are small, so the next one pays for the last.
+      await this.pay(await visitorOf(callerOf(c.req.raw)));
       if (body.runId !== null) {
         const run = this.runs().find((r) => r.id === body.runId);
         if (!run) throw new Refusal(404, 'That run is no longer in the room.');
@@ -434,6 +434,7 @@ export class RoomObject extends DurableObject<Env> {
     app.post('/changes', async (c) => {
       can(c.get('role'), 'edit');
       const body = await readJson(c.req.raw, ChangeBody);
+      await this.pay(await visitorOf(callerOf(c.req.raw)));
       const count = this.source().split(body.find).length - 1;
       if (count !== 1) {
         throw new Refusal(409, count === 0 ? 'The text to change is not in the code.' : `The text to change appears ${count} times. Include more of the line.`);
