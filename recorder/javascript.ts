@@ -17,9 +17,9 @@ type Readers = Record<string, () => unknown>;
 type StopReason = Extract<Ending, { kind: 'stopped' }>['reason'];
 
 const MAX_PRINTED_LENGTH = 2_000;
-/** How many bytes a text takes up in the saved recording, quotes left out. */
+/** How many bytes this takes up in the saved recording. For text, the quotes are left out. */
 const bytes = new TextEncoder();
-const cost = (text: string) => bytes.encode(JSON.stringify(text)).length - 2;
+const cost = (part: string | Step) => bytes.encode(JSON.stringify(part)).length - 2;
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
 
 // Taken now, so code that replaces these cannot confuse the recorder.
@@ -172,7 +172,6 @@ class Frame {
     this.resume();
     this.list();
     const values: Step['values'] = {};
-    let size = 90 + (result ? cost(result.text) + 42 : 0);
     for (const name of Object.keys(readers)) {
       let value: unknown;
       try {
@@ -181,12 +180,9 @@ class Frame {
         continue; // Declared further down, so it has no value yet.
       }
       if (typeof value === 'function') continue;
-      const shown = run.record(value);
-      values[name] = shown;
-      size += cost(name) + cost(shown.text) + 42;
+      values[name] = run.record(value);
     }
-    run.grow(size);
-    run.steps.push({
+    const step: Step = {
       line,
       event,
       fn: this.fn,
@@ -195,7 +191,9 @@ class Frame {
       values,
       ...(result ? { result } : {}),
       printed: run.output.length,
-    });
+    };
+    run.grow(cost(step) + 3);
+    run.steps.push(step);
   }
 
   v<T>(line: number, value: T, readers: Readers, event: StepEvent): T {

@@ -129,9 +129,9 @@ def clip(text, length):
     return text if len(text) <= length else text[: length - 1] + "…"
 
 
-def cost(text):
-    """How many bytes this text takes up in the saved recording, quotes left out."""
-    return len(json.dumps(text, ensure_ascii=False).encode("utf-8", "backslashreplace")) - 2
+def cost(part):
+    """How many bytes this takes up in the saved recording. For text, the quotes are left out."""
+    return len(json.dumps(part, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "backslashreplace")) - 2
 
 
 def instruction(frame):
@@ -285,7 +285,6 @@ class Recorder:
                     names.setdefault(name, frame.f_globals[name])
         values = {}
         holds = {}
-        size = 90
         for name, value in names.items():
             if name.startswith(("__", ".")) or isinstance(value, type(sys)):
                 continue
@@ -293,9 +292,7 @@ class Recorder:
             if seen["kind"] == "function":
                 continue
             values[name] = seen
-            size += cost(name) + cost(seen["text"]) + 42
         state["holds"] = holds
-        self.grow(size)
         step = {
             "line": state["line"],
             "event": "line",
@@ -308,7 +305,7 @@ class Recorder:
         if result is not None:
             step["event"] = "return"
             step["result"] = self.shown(result[0], state, holds)
-            self.grow(cost(step["result"]["text"]) + 42)
+        self.grow(cost(step) + 3)
         self.steps.append(step)
 
     def trace(self, frame, event, arg):

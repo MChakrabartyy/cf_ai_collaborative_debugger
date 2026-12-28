@@ -119,9 +119,10 @@ export function Values({ steps, at, onStep }: { steps: Steps; at: number; onStep
   const changed = new Map(changedAt(run.steps, previous, at).map((c) => [c.name, c]));
   const found = findings.filter((f) => f.step === at);
   const names = Object.entries(step.values).sort(([a], [b]) => Number(changed.has(b)) - Number(changed.has(a)));
-  const output = run.output.slice(0, step.printed);
   const above = callers(run, at);
   const isLast = at === run.steps.length - 1;
+  // A line that prints and then fails has no step of its own, so the last step shows everything.
+  const output = isLast ? run.output : run.output.slice(0, step.printed);
   return (
     <div className="values">
       <p className="where">Line {step.line}{step.fn ? `, inside ${step.fn}` : ''}</p>
@@ -194,6 +195,7 @@ function EmptyRun({ run }: { run: Recording }) {
     <div className="values">
       <p className="where">No steps were recorded</p>
       <h2>{run.ending.kind === 'finished' ? 'This program has nothing to step through' : endingText(run.ending)}</h2>
+      {run.output.length > 0 && <dl><div><dt>Printed</dt><dd className="output">{run.output.slice(-50).join('\n')}</dd></div></dl>}
     </div>
   );
 }

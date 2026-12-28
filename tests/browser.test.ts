@@ -164,6 +164,16 @@ except BaseException as e:
     expect(text).toBe('blocked');
   });
 
+  it('shows what a line printed before it failed', async () => {
+    const page = await person('Ana');
+    for (const source of ['let x = 1;\nconsole.log("hello"), x.y.z;', 'console.log("hello"), x.y.z;']) {
+      await page.goto(link(await room({ title: 'Fails', source })));
+      await run(page);
+      await page.locator('.values .output', { hasText: 'hello' }).waitFor();
+    }
+    await page.context().close();
+  });
+
   it('keeps the owner link when the owner opens a weaker one', async () => {
     const page = await person('Ana');
     const made = await room({ title: 'Kept', source: 'console.log(1)' });

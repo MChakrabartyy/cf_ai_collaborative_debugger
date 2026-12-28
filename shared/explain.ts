@@ -92,7 +92,9 @@ export function alsoKnownAs(step: Step, above: Caller[], name: string): string[]
   return [...new Set([...here, ...there])];
 }
 
-const printedAt = ({ steps, output }: Run, i: number) => JSON.stringify(output.slice(steps[i - 1]?.printed ?? 0, steps[i]!.printed));
+const printedAt = ({ steps, output }: Run, i: number) => 
+  // The last step also has what a failing line printed after it.
+  JSON.stringify(output.slice(steps[i - 1]?.printed ?? 0, i === steps.length - 1 ? undefined : steps[i]!.printed));
 
 // The numbers in `ref` are left out, because one more object early on shifts them all.
 function sameValues(a: Step, b: Step): boolean {

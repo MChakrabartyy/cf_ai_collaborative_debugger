@@ -65,8 +65,10 @@ print(events)`);
     expect(new Set(r.steps.filter((s) => s.fn === 'g').map((s) => s.frame)).size).toBe(1);
   });
   it('stops before a recording is too large to save', () => {
-    for (const text of ['"\\x00" * 2000', '"\\u4e2d" * 2000', '"\\ud800" * 2000']) {
-      const r = run(`for i in range(400):\n    print(${text})`);
+    const programs = ['"\\x00" * 2000', '"\\u4e2d" * 2000', '"\\ud800" * 2000'].map((text) => `for i in range(400):\n    print(${text})`);
+    const name = '\u754c'.repeat(200);
+    for (const source of [...programs, `def ${name}():\n    while True:\n        x = 1\n${name}()`]) {
+      const r = run(source);
       expect(r.ending).toEqual({ kind: 'stopped', reason: 'size' });
       expect(new TextEncoder().encode(JSON.stringify(r)).length).toBeLessThan(1_000_000);
     }
