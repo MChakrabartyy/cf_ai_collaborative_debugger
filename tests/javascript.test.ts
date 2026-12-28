@@ -142,8 +142,9 @@ describe('JavaScript limits', () => {
   });
 
   it('stops before a recording is too large to save', async () => {
-    for (const text of ['\\x00', '\\u4e2d', '\\ud800']) {
-      const r = await recordJavaScript(`for (let i = 0; i < 400; i++) console.log('${text}'.repeat(2000));`);
+    const programs = ['\\x00', '\\u4e2d', '\\ud800'].map((text) => `for (let i = 0; i < 400; i++) console.log('${text}'.repeat(2000));`);
+    for (const source of [...programs, 'while ("\u754c".repeat(200)) {}']) {
+      const r = await recordJavaScript(source);
       expect(r.ending).toEqual({ kind: 'stopped', reason: 'size' });
       expect(new TextEncoder().encode(JSON.stringify(r)).length).toBeLessThan(1_000_000);
     }

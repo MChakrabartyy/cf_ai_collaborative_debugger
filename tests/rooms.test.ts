@@ -288,5 +288,5 @@ describe('protection', () => {
     if (left < 10_000) await new Promise((r) => setTimeout(r, left));
     const answers = await Promise.all(Array.from({ length: 300 }, () => api('/api/rooms/abcdefghij', { key: 'guess' })));
     expect(answers.filter((a) => a.status !== 429).length).toBeLessThanOrEqual(240);
-  });
+  }, 30_000);
 });

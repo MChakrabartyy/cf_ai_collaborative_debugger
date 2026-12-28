@@ -143,7 +143,7 @@ class Frame {
     const { calls } = this.run;
     for (let f: Frame | null = this; f && !calls[f.id]; f = f.caller) {
       calls[f.id] = { fn: f.fn, caller: f.caller?.id ?? null, line: f.calledAt };
-      this.run.grow(60 + (f.fn?.length ?? 0));
+      this.run.grow(60 + cost(f.fn ?? ''));
     }
   }
 
@@ -172,7 +172,7 @@ class Frame {
     this.resume();
     this.list();
     const values: Step['values'] = {};
-    let size = 90;
+    let size = 90 + (result ? cost(result.text) + 42 : 0);
     for (const name of Object.keys(readers)) {
       let value: unknown;
       try {

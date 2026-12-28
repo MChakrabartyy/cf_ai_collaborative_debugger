@@ -267,7 +267,7 @@ class Recorder:
                 "caller": caller["id"] if caller else None,
                 "line": state["called_at"],
             }
-            self.grow(60 + len(state["fn"] or ""))
+            self.grow(60 + cost(state["fn"] or ""))
             state = caller
 
     def step(self, frame, state, result=None):
