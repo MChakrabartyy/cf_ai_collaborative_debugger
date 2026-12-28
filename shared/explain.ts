@@ -1,5 +1,9 @@
 import type { RecordedValue, Recording, Run, Step } from './trace';
 
+/** What a name held. A plain lookup would also find what every object has, such as `constructor`. */
+export const held = (step: Step | undefined, name: string): RecordedValue | undefined =>
+  step && Object.hasOwn(step.values, name) ? step.values[name] : undefined;
+
 /** For each step, the step before it in the same call, or -1. */
 export function previousSteps(steps: Step[]): number[] {
   const last = new Map<number, number>();
@@ -21,8 +25,8 @@ export function changedAt(steps: Step[], previous: number[], i: number): Changed
   if (!step) return [];
   const before = steps[previous[i]!];
   return Object.entries(step.values)
-    .filter(([name, now]) => before?.values[name]?.text !== now.text)
-    .map(([name, now]) => ({ name, was: before?.values[name] ?? null, now }));
+    .filter(([name, now]) => held(before, name)?.text !== now.text)
+    .map(([name, now]) => ({ name, was: held(before, name) ?? null, now }));
 }
 
 /** One line that says what a step did, such as `sum became "1228"`. */
@@ -74,23 +78,24 @@ export interface Moment {
 export function historyOf(steps: Step[], i: number, name: string): Moment[] {
   const found: Moment[] = [];
   steps.forEach((step, at) => {
-    const value = step.values[name];
+    const value = held(step, name);
     if (step.frame === steps[i]!.frame && value && value.text !== found.at(-1)?.value.text) found.push({ step: at, value });
   });
   return found;
 }
 
-/** Other names for the same list or object, here and in the calls that led here. */
-export function alsoKnownAs(step: Step, above: Caller[], name: string): string[] {
-  const ref = step.values[name]?.ref;
-  if (ref === undefined) return [];
-  const here = Object.entries(step.values).filter(([n, v]) => n !== name && v.ref === ref).map(([n]) => n);
-  const there = above.flatMap((c) =>
-    Object.entries(c.values ?? {})
-      .filter(([n, v]) => v.ref === ref && !(n in step.values))
-      .map(([n]) => (c.fn ? `${n} in ${c.fn}` : n)),
-  );
-  return [...new Set([...here, ...there])];
+/** Finds other names for the same list or object, here and in the nearest calls that led here. */
+export function sharedNames(step: Step, above: Caller[]): (name: string) => string[] {
+  const names = new Map<number, Set<string>>();
+  const add = (values: Step['values'], label: (name: string) => string | null) => {
+    for (const [name, { ref }] of Object.entries(values)) {
+      const shown = ref === undefined ? null : label(name);
+      if (shown !== null) names.set(ref!, (names.get(ref!) ?? new Set()).add(shown));
+    }
+  };
+  add(step.values, (name) => name);
+  for (const { fn, values } of above.slice(0, 50)) add(values ?? {}, (name) => (held(step, name) ? null : fn ? `${name} in ${fn}` : name));
+  return (name) => [...(names.get(held(step, name)?.ref ?? -1) ?? [])].filter((other) => other !== name).slice(0, 20);
 }
 
 const printedAt = ({ steps, output }: Run, i: number) => 
@@ -101,7 +106,7 @@ const printedAt = ({ steps, output }: Run, i: number) =>
 function sameValues(a: Step, b: Step): boolean {
   const names = Object.keys(a.values);
   return names.length === Object.keys(b.values).length
-    && names.every((n) => a.values[n]!.text === b.values[n]?.text && a.values[n]!.kind === b.values[n]?.kind);
+    && names.every((n) => a.values[n]!.text === held(b, n)?.text && a.values[n]!.kind === held(b, n)?.kind);
 }
 
 /** The first step where two runs stop agreeing, or -1 if one never strays. */

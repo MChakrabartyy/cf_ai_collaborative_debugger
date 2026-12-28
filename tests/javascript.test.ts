@@ -25,6 +25,11 @@ console.log(f(), h(), k(0));`);
     expect([r.ending, r.output]).toEqual([{ kind: 'finished' }, ['late', 'later']]);
   });
 
+  it('returns nothing from a bare return, whatever undefined means there', async () => {
+    const r = await run('function f(undefined) { return; }\nfunction g() { if (true) return; let undefined; }\nconsole.log(f(1), g());');
+    expect(r).toMatchObject({ ending: { kind: 'finished' }, output: ['undefined undefined'] });
+  });
+
   it('shows what is behind a proxy without running its traps', async () => {
     const r = await run(`const seen = [];
 const spy = new Proxy({}, { get: (_, trap) => (...args) => { seen.push(trap); return Reflect[trap](...args); } });

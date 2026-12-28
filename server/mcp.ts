@@ -3,6 +3,7 @@ import { createMcpHandler } from 'agents/mcp/server';
 import { z } from 'zod';
 import { endingText, type Change, type Note, type RoomView } from '../shared/api';
 import { check } from '../shared/checks';
+import { held } from '../shared/explain';
 import { PRACTICE, practiceBySlug } from '../shared/practice';
 import { MAX_SOURCE_LENGTH, type Run, type Step } from '../shared/trace';
 import type { Env } from './env';
@@ -153,7 +154,7 @@ function build(env: Env, origin: string, caller: string): McpServer {
     const last = new Map<number, string>();
     const seen: string[] = [];
     r.steps.forEach((s, i) => {
-      const now = s.values[input.name];
+      const now = held(s, input.name);
       if (!now) return;
       const was = last.get(s.frame);
       const text = `${now.text} (${now.kind})`;

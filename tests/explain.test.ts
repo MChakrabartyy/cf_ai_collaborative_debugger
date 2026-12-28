@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { recordJavaScript } from '../recorder/javascript';
 import { pythonRecorder } from '../recorder/python';
 import { check } from '../shared/checks';
-import type { Run } from '../shared/trace';
-import { alsoKnownAs, callers, firstDifference, historyOf } from '../shared/explain';
+import type { Recording, Run, Step } from '../shared/trace';
+import { callers, changedAt, firstDifference, historyOf, previousSteps, sharedNames } from '../shared/explain';
 
 const lastIn = (steps: { fn: string | null }[], fn: string) => steps.map((s) => s.fn).lastIndexOf(fn);
 
@@ -68,10 +68,10 @@ const ben = ana;
 const own = [];
 add(ben, 'pear');`);
     const at = lastIn(run.steps, 'add');
-    expect(alsoKnownAs(run.steps[at]!, callers(run, at), 'basket')).toEqual(['ana', 'ben']);
+    expect(sharedNames(run.steps[at]!, callers(run, at))('basket')).toEqual(['ana', 'ben']);
     const end = run.steps.length - 1;
-    expect(alsoKnownAs(run.steps[end]!, [], 'ana')).toEqual(['ben']);
-    expect(alsoKnownAs(run.steps[end]!, [], 'own')).toEqual([]);
+    expect(sharedNames(run.steps[end]!, [])('ana')).toEqual(['ben']);
+    expect(sharedNames(run.steps[end]!, [])('own')).toEqual([]);
   });
 
   it('keeps the history of one call apart from the next', async () => {
@@ -218,5 +218,47 @@ console.log(cart[0]!.price, size);`);
     expect(run.ending).toMatchObject({ kind: 'error', line: 3 });
     const plain = await recordJavaScript('const a = 1;\nconst b = ;');
     expect(plain.ending).toEqual({ kind: 'error', message: 'SyntaxError: Unexpected token', line: 2 });
+  });
+});
+
+describe('runs that did not come from our recorder', () => {
+  const v = (text: string, kind: Step['values'][string]['kind'] = 'object', ref?: number) => ({ kind, text, ref });
+  const run = (source: string, all: Step['values'][], more: Partial<Recording> = {}): Recording => ({
+    language: 'python',
+    source,
+    steps: all.map((values, i) => ({ line: i + 1, event: 'line', fn: 'f(', frame: 0, depth: 0, values, printed: 0 })),
+    output: [],
+    ending: { kind: 'finished' },
+    ...more,
+  });
+  const quickly = <T>(work: () => T) => {
+    const start = performance.now();
+    const result = work();
+    expect(performance.now() - start).toBeLessThan(1_000);
+    return result;
+  };
+
+  it('takes any text as a name', () => {
+    const odd = (n: number) => Object.fromEntries(['(', '[', '\\', 'a(b', '$', '*', 'constructor'].map((k) => [k, v(`[${n}]`, 'list', 1)]));
+    const r = run('while ( [ a(b:\n  for x in (:\n    x', [odd(1), odd(2), odd(3)], { ending: { kind: 'stopped', reason: 'steps' } });
+    expect(() => check(r)).not.toThrow();
+    const late = run('', [{}, { constructor: v('nan', 'number') }]);
+    expect(check(late)).toMatchObject([{ rule: 'not-a-number', text: 'constructor stopped being a number here.' }]);
+    expect(changedAt(late.steps, previousSteps(late.steps), 1)[0]!.was).toBeNull();
+    expect(sharedNames(r.steps[0]!, [])('(')).toContain('[');
+  });
+
+  it('stays quick on a run made to be slow', () => {
+    const many = (n: number, value: (i: number) => Step['values'][string]) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`n${i}`, value(i)]));
+    quickly(() => check(run('x\n'.repeat(25_000), [many(20_000, () => v('Promise'))])));
+    quickly(() => check(run('def f('.repeat(8_000), [many(10_000, () => v('[1]', 'list'))])));
+    quickly(() => check(run('for '.repeat(12_000), [many(9_000, () => v('[1]', 'list', 1)), many(9_000, () => v('[1, 2]', 'list', 1))])));
+    quickly(() => check(run('x', [many(4_000, () => v(`0.${'0'.repeat(390)}x`, 'number'))])));
+    quickly(() => check(run(' \n'.repeat(1) + Array.from({ length: 300 }, (_, i) => `${' '.repeat(i)}while n1:`).join('\n'), Array.from({ length: 300 }, () => many(100, () => v('1', 'number'))), { ending: { kind: 'stopped', reason: 'steps' } })));
+    const circle = run('', [many(17_000, () => v('[]', 'list', 1))], { calls: { 0: { fn: 'a', caller: 0, line: 1 } } });
+    quickly(() => {
+      const shared = sharedNames(circle.steps[0]!, callers(circle, 0));
+      for (let i = 0; i < 200; i++) shared(`n${i}`);
+    });
   });
 });

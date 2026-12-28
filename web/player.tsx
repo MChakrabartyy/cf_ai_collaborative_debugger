@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { endingText, type Note } from '../shared/api';
 import { check, type Finding } from '../shared/checks';
-import { alsoKnownAs, callers, changedAt, describeStep, historyOf, previousSteps } from '../shared/explain';
+import { callers, changedAt, describeStep, historyOf, previousSteps, sharedNames } from '../shared/explain';
 import type { Recording, RecordedValue } from '../shared/trace';
 
 /** Everything the step views need, worked out once per run. */
@@ -109,6 +109,7 @@ function newPart(was: string, now: string): string {
 const kindName = (v: RecordedValue) => (v.kind === 'other' ? '' : v.kind);
 
 const MAX_CALLERS = 8;
+const MAX_NAMES = 200;
 
 /** What every name held at this step, and which calls led here. */
 export function Values({ steps, at, onStep }: { steps: Steps; at: number; onStep: (i: number) => void }) {
@@ -120,6 +121,7 @@ export function Values({ steps, at, onStep }: { steps: Steps; at: number; onStep
   const found = findings.filter((f) => f.step === at);
   const names = Object.entries(step.values).sort(([a], [b]) => Number(changed.has(b)) - Number(changed.has(a)));
   const above = callers(run, at);
+  const shared = sharedNames(step, above);
   const isLast = at === run.steps.length - 1;
   // A line that prints and then fails has no step of its own, so the last step shows everything.
   const output = isLast ? run.output : run.output.slice(0, step.printed);
@@ -130,9 +132,9 @@ export function Values({ steps, at, onStep }: { steps: Steps; at: number; onStep
       {found.map((f) => <p key={f.rule + f.text} className="finding">{f.text}</p>)}
       {isLast && run.ending.kind !== 'finished' && <p className="finding">{endingText(run.ending)}</p>}
       <dl>
-        {names.map(([name, value]) => {
+        {names.slice(0, MAX_NAMES).map(([name, value]) => {
           const was = changed.get(name)?.was;
-          const also = alsoKnownAs(step, above, name);
+          const also = shared(name);
           return (
             <div key={name} className={changed.has(name) ? 'changed' : ''}>
               <dt>
@@ -148,6 +150,7 @@ export function Values({ steps, at, onStep }: { steps: Steps; at: number; onStep
             </div>
           );
         })}
+        {names.length > MAX_NAMES && <div><dt>And {names.length - MAX_NAMES} more names</dt></div>}
         <div>
           <dt>Printed so far</dt>
           <dd className="output">{output.length ? output.slice(-50).join('\n') : 'Nothing yet'}</dd>
@@ -159,7 +162,7 @@ export function Values({ steps, at, onStep }: { steps: Steps; at: number; onStep
             <details key={c.frame}>
               <summary>Called from {c.fn ?? 'the main program'}{c.line ? `, line ${c.line}` : ''}</summary>
               {c.values && Object.keys(c.values).length > 0 ? (
-                <dl>{Object.entries(c.values).map(([name, v]) => <div key={name}><dt>{name}</dt><dd>{v.text}</dd></div>)}</dl>
+                <dl>{Object.entries(c.values).slice(0, MAX_NAMES).map(([name, v]) => <div key={name}><dt>{name}</dt><dd>{v.text}</dd></div>)}</dl>
               ) : <p>No step was recorded in it before this call.</p>}
             </details>
           ))}

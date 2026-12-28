@@ -383,6 +383,23 @@ describe('protection', () => {
     for (let i = 0; i < 300; i++) again.send(new Uint8Array([1, 0]));
     await until(() => closed === 1008);
     await until(() => !editor.who.getStates().has(77));
+
+    // A page asks for the whole text once and sends no text of its own except a ping.
+    const ends = async (client: number, frames: (string | Uint8Array<ArrayBuffer>)[]) => {
+      const s = (await open(client))!;
+      let code = 0;
+      let pongs = 0;
+      s.onclose = (e) => (code = e.code);
+      s.onmessage = (e) => (pongs += Number(e.data === 'pong'));
+      for (const f of frames) s.send(f);
+      await until(() => code > 0 || pongs === frames.length);
+      s.close();
+      return code;
+    };
+    const whole = new Uint8Array([0, 0, 1, 0]);
+    expect(await ends(80, ['ping', 'ping'])).toBe(0);
+    expect(await ends(81, ['x'])).toBe(1003);
+    expect(await ends(82, [whole, whole])).toBe(1008);
     editor.close();
   });
   it('leaves no replay behind when a room is deleted while one is saved', async () => {

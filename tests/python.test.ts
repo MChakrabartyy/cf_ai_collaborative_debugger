@@ -1,7 +1,7 @@
 import { loadPyodide } from 'pyodide';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { pythonRecorder } from '../recorder/python';
-import { alsoKnownAs, callers } from '../shared/explain';
+import { callers, sharedNames } from '../shared/explain';
 import type { Recording } from '../shared/trace';
 
 let run: (source: string) => Recording;
@@ -234,7 +234,7 @@ print(events)`);
     const at = r.steps.findIndex((s) => s.fn === 'add');
     const above = callers(r, at);
     expect(above.map((c) => [c.fn, c.line])).toEqual([[null, 6]]);
-    expect(alsoKnownAs(r.steps[at]!, above, 'items')).toEqual(['ana', 'ben']);
+    expect(sharedNames(r.steps[at]!, above)('items')).toEqual(['ana', 'ben']);
   });
 
   it('never runs the program\'s own methods to show a value', () => {

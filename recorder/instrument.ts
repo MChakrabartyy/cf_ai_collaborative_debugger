@@ -323,7 +323,7 @@ export function instrument(source: string): { code: string; me: string } {
         return;
       case 'ReturnStatement':
         if (node.argument) return passThrough(node.argument, scope, 'return', node);
-        put(node.start + 6, ` ${me}.v(${lineOf(node)},undefined,${seen(scope)},'return')`);
+        put(node.start + 6, ` ${me}.v(${lineOf(node)},void 0,${seen(scope)},'return')`);
         return;
       case 'VariableDeclarator':
         visit(node.id, scope);

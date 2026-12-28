@@ -24,8 +24,6 @@ const MAX_REPLAYS = 20;
 const KEEP_RUNS = 20;
 const MAX_DOC_BYTES = 1_500_000;
 const MESSAGES_PER_10_S = { owner: 600, edit: 600, watch: 200 };
-/** Asking for the whole text is needed once for each connection, so it counts as this many messages. */
-const WHOLE_TEXT = 20;
 const DAY = 86_400_000;
 export const KEEP_DAYS = 90;
 
@@ -85,6 +83,8 @@ interface Attachment {
   client: number;
   /** Known only to the browser tab that picked the number, so nobody else can use it. */
   tab: string;
+  /** It has been sent the whole text. */
+  asked?: boolean;
 }
 
 export interface Seed {
@@ -395,9 +395,12 @@ export class RoomObject extends DurableObject<Env> {
   }
 
   override webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void {
-    if (typeof message === 'string') return;
+    if (ws.readyState !== WebSocket.OPEN) return; // Sent before it noticed that we hung up.
+    // A ping is answered without waking the room, and a room's page sends no other text.
+    if (typeof message === 'string') return ws.close(1003, 'unexpected text');
     if (message.byteLength > MAX_MESSAGE_BYTES) return ws.close(1009, 'too large');
-    const { role, client } = ws.deserializeAttachment() as Attachment;
+    const attachment = ws.deserializeAttachment() as Attachment;
+    const { role, client } = attachment;
     if (this.tooMany(ws, role)) return ws.close(1008, 'too many messages');
     try {
       const decoder = decoding.createDecoder(new Uint8Array(message));
@@ -412,7 +415,9 @@ export class RoomObject extends DurableObject<Env> {
       const doc = this.document();
       const step = decoding.readVarUint(decoder);
       if (step === sync.messageYjsSyncStep1) {
-        if (this.tooMany(ws, role, WHOLE_TEXT)) return ws.close(1008, 'too many messages');
+        // The answer is the whole text, which each connection needs once.
+        if (attachment.asked) return ws.close(1008, 'asked twice');
+        ws.serializeAttachment({ ...attachment, asked: true } satisfies Attachment);
         const reply = encoding.createEncoder();
         encoding.writeVarUint(reply, SYNC);
         sync.readSyncStep1(decoder, reply, doc);
@@ -430,11 +435,11 @@ export class RoomObject extends DurableObject<Env> {
   }
 
   /** Fast typing is far below this. It stops a script from using up the day's allowance. */
-  private tooMany(ws: WebSocket, role: Role, messages = 1): boolean {
+  private tooMany(ws: WebSocket, role: Role): boolean {
     const now = Date.now();
     let seen = this.traffic.get(ws);
     if (!seen || now - seen.since > 10_000) this.traffic.set(ws, (seen = { since: now, count: 0 }));
-    seen.count += messages;
+    seen.count++;
     return seen.count > MESSAGES_PER_10_S[role];
   }
 
