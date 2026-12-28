@@ -241,7 +241,7 @@ class Frame {
       } catch {
         continue; // Declared further down, so it has no value yet.
       }
-      if (typeof value === 'function') continue;
+      if (typeof value === 'function' || value === globalThis) continue;
       values[name] = run.record(value);
     }
     const step: Step = {
@@ -285,7 +285,7 @@ class Timers {
     const tick = () => {
       this.onTick();
       try {
-        fn(...args);
+        Reflect.apply(fn, globalThis, args); // As a browser does, also in strict code.
       } catch (error) {
         this.onError(error);
         return;
@@ -375,8 +375,14 @@ export async function recordJavaScript(source: string, limitMs = MAX_RUN_MS, sco
     event.preventDefault();
     failRun((event as PromiseRejectionEvent).reason);
   };
+  // An error in a queueMicrotask callback arrives here, because no promise carries it.
+  const onError = (event: Event) => {
+    event.preventDefault();
+    failRun((event as ErrorEvent).error);
+  };
   const events = globalThis as unknown as Partial<EventTarget>;
   events.addEventListener?.('unhandledrejection', onRejection);
+  events.addEventListener?.('error', onError);
 
   let clock: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {
@@ -409,6 +415,7 @@ export async function recordJavaScript(source: string, limitMs = MAX_RUN_MS, sco
     // Anything still waiting on a promise stops at its next step.
     run.stopped ??= 'time';
     events.removeEventListener?.('unhandledrejection', onRejection);
+    events.removeEventListener?.('error', onError);
   }
 }
 

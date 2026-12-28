@@ -178,6 +178,9 @@ except BaseException as e:
     const { ending } = await printed('setTimeout(async () => { await 0; throw new Error("boom"); }, 10);');
     expect(ending).toContain('boom');
   });
+  it('reports an error thrown in a microtask', async () => {
+    expect((await printed('queueMicrotask(() => { throw new Error("tiny"); });')).ending).toContain('tiny');
+  });
   it('waits for a timer set through the global object', async () => {
     expect((await printed('self.setTimeout(() => globalThis.console.log("late"), 100);')).text).toContain('late');
   });

@@ -25,6 +25,13 @@ console.log(f(), h(), k(0));`);
     expect([r.ending, r.output]).toEqual([{ kind: 'finished' }, ['late', 'later']]);
   });
 
+  it('calls a timer the way a browser does', async () => {
+    const r = await run(`setTimeout(function (a) { console.log(this === globalThis, a); }, 0, 5);
+setTimeout(function () { console.log(this.n); }.bind({ n: 2 }), 1);`);
+    expect(r.output).toEqual(['true 5', '2']);
+    expect(r.steps.filter((s) => s.fn === 'function')[0]!.values).toEqual({ a: { kind: 'number', text: '5' } });
+  });
+
   it('also sees timers and output that go through the global object', async () => {
     const own = [globalThis.setTimeout, globalThis.console];
     const r = await run('globalThis.setTimeout(() => globalThis.console.log("late"), 60); const t = globalThis.setInterval(() => {}, 1); globalThis.clearInterval(t);', undefined, globalThis);
