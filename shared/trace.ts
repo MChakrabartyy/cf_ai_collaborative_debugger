@@ -34,6 +34,8 @@ export interface Step {
   fn: string | null;
   /** Which call this step belongs to. The top level is 0. Recursion gets new numbers. */
   frame: number;
+  /** Which entry in `calls` led here, if not `frame`. A generator can be asked for its next value from another place. */
+  call?: number;
   /** How many calls deep the step is. The top level is 0. */
   depth: number;
   /** Names in use at this step, after the line ran. Functions are left out. */
@@ -49,6 +51,8 @@ export interface Call {
   fn: string | null;
   caller: number | null;
   line: number | null;
+  /** The `frame` this belongs to, if it has another number. */
+  frame?: number;
 }
 
 export type Ending =
@@ -61,7 +65,7 @@ export interface Recording {
   language: Language;
   source: string;
   steps: Step[];
-  /** The calls that have steps, and their callers, by `frame` number. */
+  /** The calls that have steps, and their callers, by `frame` number (or a step's `call`). */
   calls?: Record<number, Call>;
   output: string[];
   ending: Ending;

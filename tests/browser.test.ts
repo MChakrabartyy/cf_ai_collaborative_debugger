@@ -1,5 +1,6 @@
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { recordJavaScript } from '../recorder/javascript';
 import type { CreatedRoom } from '../shared/api';
 import { practiceBySlug } from '../shared/practice';
 import { startServer } from './server';
@@ -171,6 +172,33 @@ except BaseException as e:
       await run(page);
       await page.locator('.values .output', { hasText: 'hello' }).waitFor();
     }
+    await page.context().close();
+  });
+
+  it('stays on the newest run when an older one loads late', async () => {
+    const made = await room({ title: 'Late', source: '1' });
+    const post = async (source: string) => {
+      const body = JSON.stringify({ by: 'Ben', ...(await recordJavaScript(source)) });
+      const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${made.editKey}` };
+      return (await fetch(`${server.url}/api/rooms/${made.id}/runs`, { method: 'POST', headers, body })).json() as Promise<{ id: string }>;
+    };
+    const old = await post('console.log("old run")');
+    const page = await person('Ana');
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    await page.route(`**/runs/${old.id}`, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto(link(made));
+    await page.locator('.cm-content').waitFor();
+    await post('console.log("new run")');
+    await page.locator('.output', { hasText: 'new run' }).waitFor();
+    const late = page.waitForResponse(`**/runs/${old.id}`);
+    release();
+    await (await late).finished();
+    await page.waitForTimeout(300);
+    expect(await page.locator('.output').innerText()).toContain('new run');
     await page.context().close();
   });
 

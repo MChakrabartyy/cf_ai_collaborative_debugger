@@ -294,22 +294,32 @@ class Recorder:
             seen["ref"] = self.number(value, state, now)
         return seen
 
-    def list_call(self, state):
-        while state is not None and state["id"] not in self.calls:
-            caller = state["caller"]
-            self.calls[state["id"]] = {
-                "fn": state["fn"],
-                "caller": caller["id"] if caller else None,
-                "line": state["called_at"],
+    def list_call(self, cause):
+        while cause is not None and cause["id"] not in self.calls:
+            above = cause["above"]
+            self.calls[cause["id"]] = {
+                "fn": cause["fn"],
+                "caller": above["id"] if above else None,
+                "line": cause["line"],
+                **({} if cause["id"] == cause["frame"] else {"frame": cause["frame"]}),
             }
-            self.grow(60 + cost(state["fn"] or ""))
-            state = caller
+            self.grow(75 + cost(cause["fn"] or ""))
+            cause = above
+
+    def caused(self, state, above):
+        """Notes who called or resumed this. An entry never changes, so later calls cannot rewrite earlier steps."""
+        old, state["caller"] = state["cause"], above
+        line, by = (above["line"], above["cause"]) if above else (None, None)
+        if old is None or old["above"] is not by or old["line"] != line:
+            state["cause"] = {"id": self.count, "frame": state["id"], "fn": state["fn"], "above": by, "line": line}
+            state["depth"] = above["depth"] + 1 if above else 0
+            self.count += 1
 
     def step(self, frame, state, result=None):
         self.check()
         if result is None and state["line"] in self.quiet and state["printed"] == len(self.printer.lines):
             return
-        self.list_call(state)
+        self.list_call(state["cause"])
         if len(self.steps) >= self.max_steps:
             self.stop("steps")
         at_top = state["depth"] == 0
@@ -333,6 +343,7 @@ class Recorder:
             "event": "line",
             "fn": state["fn"],
             "frame": state["id"],
+            **({} if state["cause"]["id"] == state["id"] else {"call": state["cause"]["id"]}),
             "depth": state["depth"],
             "values": values,
             "printed": len(self.printer.lines),
@@ -351,26 +362,26 @@ class Recorder:
         state = self.frames.get(id(frame))
         # A paused call can be thrown away without an event, and its id used again.
         # A resumed one starts at a RESUME with an argument, a new one at RESUME 0.
-        if state is None or (event == "call" and not (pauses and instruction(frame)[1] & 3)):
+        above = None
+        if state is None or event == "call":
             caller = frame.f_back
             while caller is not None and id(caller) not in self.frames:
                 caller = caller.f_back
             above = self.frames[id(caller)] if caller else None
-            depth = above["depth"] + 1 if above else 0
+        if state is None or (event == "call" and not (pauses and instruction(frame)[1] & 3)):
             state = {
                 "id": self.count,
-                "depth": depth,
                 "line": None,
                 "raised": False,
-                "fn": frame.f_code.co_name.strip("<>") if depth else None,
-                "caller": above,
-                "called_at": above["line"] if above else None,
+                "fn": frame.f_code.co_name.strip("<>") if above else None,
+                "cause": None,
                 "printed": 0,
                 "holds": {},
             }
-            self.count += 1
+            self.caused(state, above)
             self.frames[id(frame)] = state
         elif event == "call":
+            self.caused(state, above)
             # Resumed in the middle of a line, which gets no event of its own.
             state["line"] = frame.f_lineno
             state["printed"] = len(self.printer.lines)

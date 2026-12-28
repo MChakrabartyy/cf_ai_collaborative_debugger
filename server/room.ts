@@ -47,6 +47,7 @@ const RunBody = z.object({
         event: z.enum(['line', 'loop', 'test', 'return']),
         fn: z.string().max(200).nullable(),
         frame: z.number().int().nonnegative(),
+        call: index.optional(),
         depth: z.number().int().nonnegative(),
         values: z.record(z.string(), value),
         result: value.optional(),
@@ -55,7 +56,7 @@ const RunBody = z.object({
     )
     .max(MAX_STEPS),
   calls: z
-    .record(z.string().regex(/^\d{1,7}$/), z.object({ fn: z.string().max(200).nullable(), caller: index.nullable(), line: index.nullable() }))
+    .record(z.string().regex(/^\d{1,7}$/), z.object({ fn: z.string().max(200).nullable(), caller: index.nullable(), line: index.nullable(), frame: index.optional() }))
     .optional(),
   output: z.array(z.string()),
   ending: z.discriminatedUnion('kind', [

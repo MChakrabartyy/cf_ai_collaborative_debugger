@@ -88,6 +88,15 @@ class Recorder {
   }
 }
 
+/** One entry of the call stack. It never changes, so later calls cannot rewrite how an earlier one came about. */
+interface Cause {
+  id: number;
+  frame: number;
+  fn: string | null;
+  above: Cause | null;
+  line: number | null;
+}
+
 class Frame {
   private line = 0;
   /** True once an await has given control away. Then nobody waits for this call to return. */
@@ -96,17 +105,17 @@ class Frame {
   private back: Frame | null;
   private yielded = false;
   readonly id: number;
-  private readonly calledAt: number | null;
+  private cause: Cause;
 
   constructor(
     private readonly run: Recorder,
     readonly fn: string | null,
-    readonly depth: number,
-    private readonly caller: Frame | null,
+    private depth: number,
+    caller: Frame | null,
   ) {
     this.id = run.frames++;
     this.back = caller;
-    this.calledAt = run.outside ? null : caller?.line || null;
+    this.cause = this.causedBy(this.id, caller);
   }
 
   /** The line that is running now. Setting it also says that this call is the one running. */
@@ -118,9 +127,21 @@ class Frame {
     return this.line;
   }
 
+  private causedBy(id: number, caller: Frame | null): Cause {
+    return { id, frame: this.id, fn: this.fn, above: caller?.cause ?? null, line: this.run.outside ? null : caller?.line || null };
+  }
+
   private resume(): void {
-    if (this.yielded) this.back = this.run.current;
-    this.yielded = false;
+    if (this.yielded) {
+      this.yielded = false;
+      const by = (this.back = this.run.current);
+      const cause = this.causedBy(this.run.frames, by);
+      if (cause.above !== this.cause.above || cause.line !== this.cause.line) {
+        this.run.frames++;
+        this.cause = cause;
+        this.depth = by.depth + 1;
+      }
+    }
     this.run.current = this;
     this.run.outside = false;
   }
@@ -192,9 +213,9 @@ class Frame {
   /** Lists this call and everything that led to it. Calls without a step are left out. */
   private list(): void {
     const { calls } = this.run;
-    for (let f: Frame | null = this; f && !calls[f.id]; f = f.caller) {
-      calls[f.id] = { fn: f.fn, caller: f.caller?.id ?? null, line: f.calledAt };
-      this.run.grow(60 + cost(f.fn ?? ''));
+    for (let c: Cause | null = this.cause; c && !calls[c.id]; c = c.above) {
+      calls[c.id] = { fn: c.fn, caller: c.above?.id ?? null, line: c.line, ...(c.id === c.frame ? {} : { frame: c.frame }) };
+      this.run.grow(75 + cost(c.fn ?? ''));
     }
   }
 
@@ -249,6 +270,7 @@ class Frame {
       event,
       fn: this.fn,
       frame: this.id,
+      ...(this.cause.id === this.id ? {} : { call: this.cause.id }),
       depth: this.depth,
       values,
       ...(result ? { result } : {}),

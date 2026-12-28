@@ -40,13 +40,16 @@ export default function Room({ id }: { id: string }) {
 
   // ---- Which run and step is open -----------------------------------------
 
+  const asked = useRef(0);
   const open = useCallback(async (runId: string, step: number | 'start') => {
+    const mine = ++asked.current;
     try {
       const next = await getRun(runId);
+      if (mine !== asked.current) return; // Something else was opened while this was loading.
       setRun(next);
       setAt(step === 'start' ? 0 : Math.max(0, Math.min(step, next.steps.length - 1)));
     } catch (e) {
-      fail(e as Error);
+      if (mine === asked.current) fail(e as Error);
     }
   }, [getRun]);
   const onStep = useCallback((i: number) => {

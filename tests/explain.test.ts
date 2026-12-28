@@ -1,5 +1,7 @@
+import { loadPyodide } from 'pyodide';
 import { describe, expect, it } from 'vitest';
 import { recordJavaScript } from '../recorder/javascript';
+import { pythonRecorder } from '../recorder/python';
 import { check } from '../shared/checks';
 import type { Run } from '../shared/trace';
 import { alsoKnownAs, callers, firstDifference, historyOf } from '../shared/explain';
@@ -20,6 +22,41 @@ outer(start);`);
       ['outer', 5, null],
       [null, 7, ['start']],
     ]);
+  });
+
+  it('names who asked a generator for each of its values', async () => {
+    const javascript = await recordJavaScript(`function* gen(list) {
+  let n = 0;
+  while (true) { n += 1; yield h(n); }
+}
+function h(n) { return n; }
+const it = gen([]);
+function a() { const x = it.next(); return x; }
+function b() { const y = it.next(); return y; }
+a();
+b();`);
+    const python = pythonRecorder(await loadPyodide(), 5000)(`def gen(list):
+    n = 0
+    while True:
+        n += 1; yield h(n)
+def h(n):
+    return n
+it = gen([])
+def a():
+    x = next(it); return x
+def b():
+    y = next(it); return y
+a()
+b()`);
+    for (const run of [javascript, python]) {
+      const at = (fn: string) => run.steps.flatMap((s, i) => (s.fn === fn ? [callers(run, i).map((c) => c.fn)] : []));
+      expect(at('h')).toEqual([['gen', 'a', null], ['gen', 'b', null]]);
+      expect(at('gen')[0]).toEqual(['a', null]);
+      expect(at('gen').at(-1)).toEqual(['b', null]);
+      // It is still one call, so its values have one history.
+      expect(historyOf(run.steps, lastIn(run.steps, 'gen'), 'n').map((m) => m.value.text)).toEqual(['0', '1', '2']);
+      expect(new Set(run.steps.filter((s) => s.fn === 'gen').map((s) => s.frame)).size).toBe(1);
+    }
   });
 
   it('says when two names hold the same list, also across a call', async () => {

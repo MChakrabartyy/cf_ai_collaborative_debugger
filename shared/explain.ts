@@ -52,13 +52,14 @@ export interface Caller {
 /** The calls that led to step i, the nearest first. */
 export function callers({ steps, calls = {} }: Recording, i: number): Caller[] {
   const found: Caller[] = [];
-  let call = calls[steps[i]!.frame];
+  let call = calls[steps[i]!.call ?? steps[i]!.frame];
   // The length check guards against a run from the API whose calls go in a circle.
   while (call && call.caller !== null && found.length < 1_000) {
-    const { caller: frame, line } = call;
+    const { caller, line } = call;
+    call = calls[caller];
+    const frame = call?.frame ?? caller;
     let at = i;
     while (at >= 0 && steps[at]!.frame !== frame) at--;
-    call = calls[frame];
     found.push({ frame, fn: call?.fn ?? null, line, values: steps[at]?.values ?? null });
   }
   return found;
