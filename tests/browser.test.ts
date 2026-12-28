@@ -397,7 +397,12 @@ except BaseException as e:
     expect(await page.locator('.listing').innerText()).not.toContain('const b');
     await page.getByRole('button', { name: 'main.js' }).click();
     expect(await page.locator('.cm-content').innerText()).toContain('const b');
+    await page.getByRole('button', { name: 'As it was in run 1' }).click();
     await run(page);
+    await page.locator('.cm-content').click();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('\n// still typing');
+    expect(await page.locator('.cm-content').innerText()).toContain('// still typing');
     await page.getByRole('button', { name: 'Runs', exact: true }).click();
     await page.getByRole('region', { name: 'Runs' }).getByRole('button', { name: /Run 1/ }).click();
     await page.getByRole('button', { name: 'As it was in run 1' }).waitFor();

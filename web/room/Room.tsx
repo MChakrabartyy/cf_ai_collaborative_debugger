@@ -114,6 +114,8 @@ export default function Room({ id, link: key }: { id: string; link: string }) {
   const inline = steps && total > 0 ? inlineValues(steps, at) : '';
   useEffect(() => editor.current?.show(matches ? line : null, wrong, inline), [matches, line, wrong, inline, editorReady]);
   const viewingOld = asRun && run !== null && !matches;
+  // Once the code and the run are the same again, the next edit must not bring the old code back over the editor.
+  useEffect(() => { if (matches) setAsRun(false); }, [matches]);
 
   // ---- Doing things --------------------------------------------------------
 
