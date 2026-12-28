@@ -64,7 +64,11 @@ const RunBody = z.object({
     z.object({ kind: z.literal('error'), message: z.string().max(1000), line: z.number().int().positive().nullable() }),
     z.object({ kind: z.literal('stopped'), reason: z.enum(['time', 'steps', 'size']) }),
   ]),
-});
+}).refine(
+  // Pages cut the output into one piece for each step, so the pieces may not overlap.
+  ({ steps, output }) => steps.every((s, i) => s.printed >= (steps[i - 1]?.printed ?? 0) && s.printed <= output.length),
+  'Each step must have printed at least as much as the one before it, and no more than the output holds.',
+);
 const NoteBody = z.object({
   by: name,
   text: z.string().trim().min(1, 'Write something first.').max(2000),

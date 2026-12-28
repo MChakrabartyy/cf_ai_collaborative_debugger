@@ -255,6 +255,10 @@ describe('runs that did not come from our recorder', () => {
     quickly(() => check(run('for '.repeat(12_000), [many(9_000, () => v('[1]', 'list', 1)), many(9_000, () => v('[1, 2]', 'list', 1))])));
     quickly(() => check(run('x', [many(4_000, () => v(`0.${'0'.repeat(390)}x`, 'number'))])));
     quickly(() => check(run(' \n'.repeat(1) + Array.from({ length: 300 }, (_, i) => `${' '.repeat(i)}while n1:`).join('\n'), Array.from({ length: 300 }, () => many(100, () => v('1', 'number'))), { ending: { kind: 'stopped', reason: 'steps' } })));
+    const long = run('', Array.from({ length: 5_000 }, () => ({})), { output: ['x'.repeat(900_000), 'y'] });
+    long.steps.forEach((s, i) => (s.printed = Math.min(i, 2)));
+    const stored = { ...long, id: '', number: 1, ranBy: '', startedAt: 0 } as unknown as Run;
+    quickly(() => firstDifference(stored, stored));
     const circle = run('', [many(17_000, () => v('[]', 'list', 1))], { calls: { 0: { fn: 'a', caller: 0, line: 1 } } });
     quickly(() => {
       const shared = sharedNames(circle.steps[0]!, callers(circle, 0));

@@ -213,6 +213,10 @@ describe('runs, notes, changes and replays', () => {
     const room = await make();
     const send = (body: unknown) => api(`/api/rooms/${room.id}/runs`, { key: room.editKey, body });
     expect((await send({ by: 'A' })).status).toBe(400);
+    const talk = await recordJavaScript('console.log(1);\nconsole.log(2);');
+    const printing = (...printed: number[]) => ({ ...talk, by: 'A', steps: talk.steps.map((s, i) => ({ ...s, printed: printed[i] })) });
+    expect((await send(printing(2, 1))).status).toBe(400);
+    expect((await send(printing(1, 3))).status).toBe(400);
     const failed = { ...(await recordJavaScript('x()')), by: 'A' };
     expect((await send({ ...failed, ending: { kind: 'error', message: 'x', line: 0 } })).status).toBe(400);
     // The server answers before it has read everything, and may hang up while this is still sending.
