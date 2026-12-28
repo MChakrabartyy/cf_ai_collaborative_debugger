@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+  <title>Runner</title>
+  <script>
+// The only page that runs people's code. It is always loaded in a sandboxed
+// frame, and its headers (see _headers) switch the network off.
+addEventListener('message', ({ data, ports, source }) => {
+  if (source !== parent || typeof data?.code !== 'string') return;
+  const url = URL.createObjectURL(new Blob([data.code], { type: 'text/javascript' }));
+  // A module worker cannot start from a frame without an origin, so this is a plain one.
+  const worker = new Worker(url);
+  worker.postMessage(null, [ports[0]]);
+});
+</script>
+</html>
