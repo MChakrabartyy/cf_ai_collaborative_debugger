@@ -10,7 +10,7 @@ import {
   type StepEvent,
 } from '../shared/trace';
 import { transform } from 'sucrase';
-import { clip, printed, record } from './inspect';
+import { clip, NotedProxy, printed, record } from './inspect';
 import { instrument, UnsupportedCode } from './instrument';
 
 type Readers = Record<string, () => unknown>;
@@ -26,6 +26,7 @@ const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
 const now = Date.now.bind(Date);
 const later = globalThis.setTimeout.bind(globalThis);
 const cancel = globalThis.clearTimeout.bind(globalThis);
+const NativeProxy = Proxy;
 
 class Stopped extends Error {}
 
@@ -178,7 +179,7 @@ class Frame {
       if (done && 'value' in done) return done.value ? result : this.y(result);
       // Reading it here could run the program's own code once too often, so wait until it is read.
       let asked = false;
-      return new Proxy(result, {
+      return new NativeProxy(result, {
         get: (target, name) => {
           const value = Reflect.get(target, name);
           if (name === 'done' && !asked) {
@@ -360,6 +361,7 @@ export async function recordJavaScript(source: string, limitMs = MAX_RUN_MS, sco
       'setInterval',
       'clearTimeout',
       'clearInterval',
+      'Proxy',
       `"use strict";try{${code}\n}catch(${me}e){throw ${me}.fail(${me}e)}`,
     );
   } catch (error) {
@@ -387,7 +389,7 @@ export async function recordJavaScript(source: string, limitMs = MAX_RUN_MS, sco
   const setTimer = (fn: unknown, ms: unknown, ...args: unknown[]) => timers.set(fn, ms, false, args);
   const setRepeating = (fn: unknown, ms: unknown, ...args: unknown[]) => timers.set(fn, ms, true, args);
   // The program may also reach these as globalThis.setTimeout or self.console.
-  const replaced = { console, setTimeout: setTimer, setInterval: setRepeating, clearTimeout: timers.clear, clearInterval: timers.clear };
+  const replaced = { console, setTimeout: setTimer, setInterval: setRepeating, clearTimeout: timers.clear, clearInterval: timers.clear, Proxy: NotedProxy };
   const before = Object.keys(replaced).map((name) => [name, Object.getOwnPropertyDescriptor(scope, name)] as const);
   for (const [name, value] of Object.entries(replaced)) {
     Object.defineProperty(scope, name, { value, writable: true, configurable: true, enumerable: true });
@@ -422,6 +424,7 @@ export async function recordJavaScript(source: string, limitMs = MAX_RUN_MS, sco
       setRepeating,
       timers.clear,
       timers.clear,
+      NotedProxy,
     ).then(() => timers.settle());
     await Promise.race([finished, failed, expired]);
     return done(run.stopped ? { kind: 'stopped', reason: run.stopped } : { kind: 'finished' }, run);

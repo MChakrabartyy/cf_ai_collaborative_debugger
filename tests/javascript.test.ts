@@ -25,6 +25,27 @@ console.log(f(), h(), k(0));`);
     expect([r.ending, r.output]).toEqual([{ kind: 'finished' }, ['late', 'later']]);
   });
 
+  it('shows what is behind a proxy without running its traps', async () => {
+    const r = await run(`const seen = [];
+const spy = new Proxy({}, { get: (_, trap) => (...args) => { seen.push(trap); return Reflect[trap](...args); } });
+const o = new Proxy({ a: 1 }, spy);
+const list = new Proxy([1, 2], spy);
+const map = new Proxy(new Map([[1, 2]]), spy);
+const child = Object.create(o, { b: { value: 2, enumerable: true } });
+const Cls = new Proxy(class Cat { n = 1 }, spy);
+const { proxy: gone, revoke } = Proxy.revocable({ c: 3 }, spy);
+revoke();
+const nested = [o, { o }];
+console.log(seen.length, o, Proxy.name, o instanceof Object, seen);
+const cat = Reflect.construct(Cls, []);
+const after = seen.length;`);
+    expect(r.ending).toEqual({ kind: 'finished' });
+    expect(r.output).toEqual(['0 { a: 1 } Proxy true ["getPrototypeOf"]']);
+    const shown = Object.fromEntries(Object.entries(r.steps.at(-1)!.values).map(([k, v]) => [k, v.text]));
+    expect(shown).toMatchObject({ o: '{ a: 1 }', list: '[1, 2]', map: 'Map(1) { 1 => 2 }', child: '{ b: 2 }', gone: '{ c: 3 }', nested: '[{ a: 1 }, { o: { a: 1 } }]', cat: 'Cat { n: 1 }', after: '3' });
+    expect(r.steps.at(-1)!.values.list!.kind).toBe('list');
+  });
+
   it('calls a timer the way a browser does', async () => {
     const r = await run(`setTimeout(function (a) { console.log(this === globalThis, a); }, 0, 5);
 setTimeout(function () { console.log(this.n); }.bind({ n: 2 }), 1);`);
