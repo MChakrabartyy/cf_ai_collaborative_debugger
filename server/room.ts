@@ -8,14 +8,16 @@ import { z } from 'zod';
 import type { Change, CreatedRoom, LiveEvent, Note, Replay, Role, RoomView, RunSummary } from '../shared/api';
 import { MAX_SOURCE_LENGTH, MAX_STEPS, type Language, type Run } from '../shared/trace';
 import type { Env } from './env';
-import { countToday } from './limits';
+import { callerOf, countReplayFor } from './limits';
 import { bearer, onError, randomId, readJson, Refusal } from './http';
 
 const SYNC = 0;
 const AWARENESS = 1;
 const MAX_CONNECTIONS = 40;
+/** Fewer than the room holds, so people with a watch link can never keep the editors out. */
+const MAX_WATCHING = 25;
 const MAX_MESSAGE_BYTES = 256_000;
-const MAX_RUN_BODY = 1_900_000;
+const MAX_RUN_BODY = 1_600_000;
 const MAX_NOTES = 500;
 const MAX_REPLAYS = 20;
 const KEEP_RUNS = 20;
@@ -254,7 +256,7 @@ export class RoomObject extends DurableObject<Env> {
       const run = this.run(c.req.param('run'));
       const { n } = this.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM replays').one();
       if (n >= MAX_REPLAYS) throw new Refusal(409, `This room has ${MAX_REPLAYS} replays, which is the most it can share. Delete one first.`);
-      await countToday(this.env, 'replays');
+      await countReplayFor(this.env, callerOf(c.req.raw));
       const replay: Replay = {
         id: randomId(12),
         title: this.get('title')!,
@@ -331,6 +333,8 @@ export class RoomObject extends DurableObject<Env> {
   private join(request: Request, role: Role): Response {
     if (request.headers.get('Upgrade') !== 'websocket') throw new Refusal(426, 'This address is for live connections.');
     if (this.ctx.getWebSockets().length >= MAX_CONNECTIONS) throw new Refusal(503, `This room is full. It holds ${MAX_CONNECTIONS} people.`);
+    const watching = () => this.ctx.getWebSockets().filter((ws) => (ws.deserializeAttachment() as Attachment | null)?.role === 'watch').length;
+    if (role === 'watch' && watching() >= MAX_WATCHING) throw new Refusal(503, `${MAX_WATCHING} people are watching this room, which is the most it takes.`);
     const client = Number(new URL(request.url).searchParams.get('client')) || 0;
     const { 0: theirs, 1: ours } = new WebSocketPair();
     this.ctx.acceptWebSocket(ours);

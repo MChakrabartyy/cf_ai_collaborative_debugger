@@ -2,7 +2,9 @@
 
 import ast
 import builtins
+import dis
 import enum
+import inspect
 import gc
 import json
 import reprlib
@@ -12,6 +14,8 @@ import types
 from itertools import islice
 
 FILE = "main.py"
+PAUSES = inspect.CO_GENERATOR | inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR
+YIELD = dis.opmap["YIELD_VALUE"]
 
 
 class Stopped(BaseException):
@@ -125,6 +129,17 @@ def clip(text, length):
     return text if len(text) <= length else text[: length - 1] + "…"
 
 
+def cost(text):
+    """How many bytes this text takes up in the saved recording, quotes left out."""
+    return len(json.dumps(text, ensure_ascii=False).encode("utf-8", "backslashreplace")) - 2
+
+
+def instruction(frame):
+    """The instruction a frame has stopped at, and its argument."""
+    code = frame.f_code.co_code
+    return code[frame.f_lasti], code[frame.f_lasti + 1]
+
+
 def kind_of(value):
     if value is None:
         return "nothing"
@@ -176,7 +191,7 @@ class Printer:
     def write(self, text):
         self.recorder.check()
         text = str(text)
-        self.recorder.grow(len(text))
+        self.recorder.grow(cost(text) + 3 * text.count("\n"))
         *lines, self.rest = (self.rest + text).split("\n")
         self.lines.extend(clip(line, 2000) for line in lines)
         return len(text)
@@ -200,10 +215,12 @@ class Recorder:
         self.deadline = time.monotonic() + max_ms / 1000
         self.steps = []
         self.calls = {}
-        self.refs = {}
+        self.objects = 0
         self.quiet = set()
         self.size = 0
         self.stopped = None
+        # Kept by id and dropped when the call ends. Holding the frame itself would
+        # keep its variables alive, and the program would behave differently.
         self.frames = {}
         self.count = 0
         self.printer = Printer(self)
@@ -223,11 +240,23 @@ class Recorder:
         if self.size > self.max_bytes:
             self.stop("size")
 
-    def shown(self, value):
+    def number(self, value, state, now):
+        """Which list or object this is. An id can be used again, so only trust ids still in view."""
+        key, near = id(value), state
+        while key not in now and near is not None:
+            if key in near["holds"]:
+                now[key] = near["holds"][key]
+            near = near["caller"]
+        if key not in now:
+            self.objects += 1
+            now[key] = self.objects
+        return now[key]
+
+    def shown(self, value, state, now):
         seen = shown(value, self.max_text)
         # Values that cannot change are left out: sharing one never surprises anybody.
         if seen["kind"] in ("list", "object") and not isinstance(value, (tuple, frozenset, range)):
-            seen["ref"] = self.refs.setdefault(id(value), len(self.refs) + 1)
+            seen["ref"] = self.number(value, state, now)
         return seen
 
     def list_call(self, state):
@@ -255,15 +284,17 @@ class Recorder:
                 if name in frame.f_globals:
                     names.setdefault(name, frame.f_globals[name])
         values = {}
+        holds = {}
         size = 90
         for name, value in names.items():
             if name.startswith(("__", ".")) or isinstance(value, type(sys)):
                 continue
-            seen = self.shown(value)
+            seen = self.shown(value, state, holds)
             if seen["kind"] == "function":
                 continue
             values[name] = seen
-            size += len(name) + len(seen["text"]) + 42
+            size += cost(name) + cost(seen["text"]) + 42
+        state["holds"] = holds
         self.grow(size)
         step = {
             "line": state["line"],
@@ -276,20 +307,24 @@ class Recorder:
         }
         if result is not None:
             step["event"] = "return"
-            step["result"] = result
+            step["result"] = self.shown(result[0], state, holds)
+            self.grow(cost(step["result"]["text"]) + 42)
         self.steps.append(step)
 
     def trace(self, frame, event, arg):
         if frame.f_code.co_filename != FILE:
             return None
         self.check()
-        state = self.frames.get(frame)
-        if state is None:
+        pauses = frame.f_code.co_flags & PAUSES
+        state = self.frames.get(id(frame))
+        # A paused call can be thrown away without an event, and its id used again.
+        # A resumed one starts at a RESUME with an argument, a new one at RESUME 0.
+        if state is None or (event == "call" and not (pauses and instruction(frame)[1] & 3)):
             caller = frame.f_back
-            while caller is not None and caller not in self.frames:
+            while caller is not None and id(caller) not in self.frames:
                 caller = caller.f_back
-            depth = self.frames[caller]["depth"] + 1 if caller else 0
-            above = self.frames[caller] if caller else None
+            above = self.frames[id(caller)] if caller else None
+            depth = above["depth"] + 1 if above else 0
             state = {
                 "id": self.count,
                 "depth": depth,
@@ -299,9 +334,10 @@ class Recorder:
                 "caller": above,
                 "called_at": above["line"] if above else None,
                 "printed": 0,
+                "holds": {},
             }
             self.count += 1
-            self.frames[frame] = state
+            self.frames[id(frame)] = state
 
         if event == "line":
             # The event comes before a line runs, so this one completes the last.
@@ -315,8 +351,10 @@ class Recorder:
         elif event == "return":
             if state["line"] is not None and not state["raised"]:
                 is_call = state["depth"] > 0 and frame.f_code.co_name != "<module>"
-                self.step(frame, state, self.shown(arg) if is_call else None)
+                self.step(frame, state, (arg,) if is_call else None)
             state["line"] = None
+            if not (pauses and instruction(frame)[0] == YIELD):
+                del self.frames[id(frame)]
         return self.trace
 
 

@@ -8,7 +8,7 @@ import { network } from './network';
  * midnight UTC, and never costs anything.
  */
 export const PER_DAY = { rooms: 600, replays: 300, accounts: 200 };
-export const ROOMS_PER_VISITOR = 60;
+export const PER_VISITOR = { rooms: 60, replays: 30 };
 /** For one visitor. */
 export const PER_MINUTE = { requests: 240, rooms: 20 };
 
@@ -38,14 +38,17 @@ export async function countToday(env: Pick<Env, 'DB'>, what: keyof typeof PER_DA
   }[what]);
 }
 
-export async function countRoomFor(env: Pick<Env, 'DB'>, caller: string): Promise<void> {
+/** One visitor reaches their own limit long before the total, so they cannot use it up for everyone. */
+async function countFor(env: Pick<Env, 'DB'>, caller: string, what: keyof typeof PER_VISITOR): Promise<void> {
   // A hash that changes every day, so no address is stored.
   const visitor = (await sha256(`${today()} ${caller}`)).slice(0, 24);
-  if (!(await withinDay(env, `rooms ${visitor}`, ROOMS_PER_VISITOR))) {
-    throw new Refusal(429, `You have made ${ROOMS_PER_VISITOR} rooms today, which is the most for one day.`);
+  if (!(await withinDay(env, `${what} ${visitor}`, PER_VISITOR[what]))) {
+    throw new Refusal(429, `You have made ${PER_VISITOR[what]} ${what} today, which is the most for one day.`);
   }
-  await countToday(env, 'rooms');
+  await countToday(env, what);
 }
+export const countRoomFor = (env: Pick<Env, 'DB'>, caller: string) => countFor(env, caller, 'rooms');
+export const countReplayFor = (env: Pick<Env, 'DB'>, caller: string) => countFor(env, caller, 'replays');
 
 /** How many counters share the work. Fixed, so what they store cannot grow with the number of visitors. */
 const COUNTERS = 32;

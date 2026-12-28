@@ -19,7 +19,7 @@ export function Limits() {
       </ul>
       <h2>Working together</h2>
       <ul>
-        <li>A room holds up to 40 people, 500 notes and the last 20 runs.</li>
+        <li>A room holds up to 40 people, 25 of them with a watch link, 500 notes and the last 20 runs.</li>
         <li>There is no voice, video or chat. Most people keep a call open next to it.</li>
         <li>Anyone with the edit link can edit. You can reset a link, but not remove one person.</li>
         <li>There is no history of the code apart from what each run recorded.</li>
@@ -51,7 +51,7 @@ export function Privacy() {
       <h2>In your browser</h2>
       <p>We store your display name and the rooms you opened in this browser. If you sign in, one cookie keeps you signed in for 60 days.</p>
       <h2>Your address</h2>
-      <p>Cloudflare handles every request and sees your IP address. We use it to slow down floods of requests. To count new rooms per day we store a scrambled form of it, which is deleted within two days.</p>
+      <p>Cloudflare handles every request and sees your IP address. We use it to slow down floods of requests. To count new rooms and replays per day we store a scrambled form of it, which is deleted within two days.</p>
       <h2>Asking Claude</h2>
       <p>If you enter your own Anthropic API key, your browser sends your question, the code and the steps around it straight to Anthropic, under your own agreement with them. The key stays in the open page. It is never sent to CollabCode or saved, and it is gone when you reload. The answer becomes a note that the room can see.</p>
       <p>Everything here can be checked in <a href={REPO}>the source code</a>. Questions and problems are welcome <a href={`${REPO}/issues`}>as an issue there</a>.</p>

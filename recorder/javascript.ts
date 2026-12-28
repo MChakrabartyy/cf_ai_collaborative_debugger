@@ -17,6 +17,9 @@ type Readers = Record<string, () => unknown>;
 type StopReason = Extract<Ending, { kind: 'stopped' }>['reason'];
 
 const MAX_PRINTED_LENGTH = 2_000;
+/** How many bytes a text takes up in the saved recording, quotes left out. */
+const bytes = new TextEncoder();
+const cost = (text: string) => bytes.encode(JSON.stringify(text)).length - 2;
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
 
 // Taken now, so code that replaces these cannot confuse the recorder.
@@ -80,7 +83,7 @@ class Recorder {
   print(args: unknown[]): void {
     this.check();
     const text = clip(args.map(printed).join(' '), MAX_PRINTED_LENGTH);
-    this.grow(text.length + 4);
+    this.grow(cost(text) + 4);
     this.output.push(text);
   }
 }
@@ -180,7 +183,7 @@ class Frame {
       if (typeof value === 'function') continue;
       const shown = run.record(value);
       values[name] = shown;
-      size += name.length + shown.text.length + 42;
+      size += cost(name) + cost(shown.text) + 42;
     }
     run.grow(size);
     run.steps.push({

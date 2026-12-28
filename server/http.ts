@@ -20,7 +20,8 @@ export function onError(error: Error, c: Context): Response {
 
 export async function readJson<T extends z.ZodType>(request: Request, schema: T, maxBytes = 100_000): Promise<z.infer<T>> {
   const text = await request.text();
-  if (text.length > maxBytes) throw new Refusal(413, 'That is too large to save.');
+  // Counted in bytes, because that is how the database limits a row.
+  if (text.length > maxBytes || new TextEncoder().encode(text).length > maxBytes) throw new Refusal(413, 'That is too large to save.');
   let data: unknown;
   try {
     data = text ? JSON.parse(text) : {};

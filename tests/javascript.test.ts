@@ -140,4 +140,12 @@ describe('JavaScript limits', () => {
   it('refuses import', async () => {
     expect((await run('import fs from "fs"')).ending).toMatchObject({ kind: 'error', line: 1 });
   });
+
+  it('stops before a recording is too large to save', async () => {
+    for (const text of ['\\x00', '\\u4e2d', '\\ud800']) {
+      const r = await recordJavaScript(`for (let i = 0; i < 400; i++) console.log('${text}'.repeat(2000));`);
+      expect(r.ending).toEqual({ kind: 'stopped', reason: 'size' });
+      expect(new TextEncoder().encode(JSON.stringify(r)).length).toBeLessThan(1_000_000);
+    }
+  });
 });

@@ -257,6 +257,25 @@ describe('protection', () => {
     expect(network('2001:db8::1')).toBe('2001:db8:0:0');
     expect([network('::1'), network('203.0.113.7')]).toEqual(['0:0:0:0', '203.0.113.7']);
   });
+  it('keeps places for editors when watchers fill a room', async () => {
+    const room = await make();
+    const watchers = Array.from({ length: 30 }, () => live(room, room.watchKey));
+    await until(() => watchers.filter((w) => w.synced).length === 25);
+    const editor = live(room);
+    await until(() => editor.synced);
+    expect(watchers.filter((w) => w.synced).length).toBe(25);
+    for (const w of [...watchers, editor]) w.close();
+  });
+  it('gives one visitor only part of the replays for a day', async () => {
+    const answers: number[] = [];
+    for (let n = 0; n < 2; n++) {
+      const room = await make();
+      const run = await runIn(room);
+      for (let i = 0; i < 20; i++) answers.push((await api(`/api/rooms/${room.id}/runs/${run.id}/replay`, { key: room.editKey, method: 'POST' })).status);
+    }
+    expect(answers.filter((s) => s < 300).length).toBeLessThanOrEqual(30);
+    expect(answers.at(-1)).toBe(429);
+  });
   it('slows down one visitor who makes many rooms', async () => {
     const answers = await Promise.all(Array.from({ length: 30 }, () => api('/api/rooms', { body: {} })));
     const refused = answers.filter((a) => a.status === 429);

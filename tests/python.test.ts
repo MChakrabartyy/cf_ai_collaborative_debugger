@@ -32,6 +32,45 @@ describe('Python steps', () => {
     expect(r.steps[1]).toMatchObject({ fn: 'add', depth: 1 });
     expect(r.ending).toEqual({ kind: 'finished' });
   });
+  it('lets go of what a finished or dropped call held', () => {
+    const r = run(`events = []
+class C:
+    def __init__(self, n): self.n = n
+    def __del__(self): events.append(self.n)
+def f():
+    x = C("call")
+def g():
+    y = C("paused")
+    yield 1
+    yield 2
+def h():
+    try:
+        yield 1
+    finally:
+        events.append("closed")
+f()
+a = g()
+next(a)
+del a
+b = h()
+next(b)
+del b
+print(events)`);
+    expect(r.output).toEqual(["['call', 'paused', 'closed']"]);
+  });
+  it('gives a new list a new number, and a resumed call its old one', () => {
+    const r = run('def make(n):\n    t = [n]\n    return n\n\ndef g():\n    yield 1\n    yield 2\n\nfor n in range(5):\n    make(n)\nx = list(g())');
+    const refs = r.steps.flatMap((s) => (s.fn === 'make' && s.event === 'line' ? [s.values.t!.ref] : []));
+    expect(new Set(refs).size).toBe(5);
+    expect(new Set(r.steps.filter((s) => s.fn === 'g').map((s) => s.frame)).size).toBe(1);
+  });
+  it('stops before a recording is too large to save', () => {
+    for (const text of ['"\\x00" * 2000', '"\\u4e2d" * 2000', '"\\ud800" * 2000']) {
+      const r = run(`for i in range(400):\n    print(${text})`);
+      expect(r.ending).toEqual({ kind: 'stopped', reason: 'size' });
+      expect(new TextEncoder().encode(JSON.stringify(r)).length).toBeLessThan(1_000_000);
+    }
+  });
   it('names the deepest line that failed', () => {
     const r = run('def f(d):\n    return d["x"]\n\nf({"x": 1})\nf({})');
     expect(r.ending).toEqual({ kind: 'error', message: "KeyError: 'x'", line: 2 });
