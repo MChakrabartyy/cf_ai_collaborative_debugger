@@ -351,6 +351,10 @@ except BaseException as e:
       for (const path of ['/', '/new', '/practice', '/rooms', '/docs', '/limits', '/privacy', '/status', '/account', '/nowhere', '/r/aaaaaaaaaa#k=wrong', '/replay/none']) {
         await page.goto(server.url + path);
         await page.locator('h1').waitFor();
+        // The real address is longer than localhost, and has to fit as well.
+        await page.evaluate(() => {
+          for (const code of document.querySelectorAll('p code')) code.textContent = code.textContent!.replace(location.origin, `https://${'long'.repeat(12)}.example.com`);
+        });
         expect(await page.evaluate(() => document.documentElement.scrollWidth), `${path} at ${width}`).toBeLessThanOrEqual(width);
       }
     }
