@@ -466,7 +466,11 @@ export async function recordJavaScript(source: string, limitMs = MAX_RUN_MS, sco
 }
 
 function describe(error: unknown): string {
-  if (error instanceof Error) return clip(`${error.name}: ${error.message}`, 500);
+  try {
+    if (error instanceof Error) return clip(`${error.name}: ${error.message}`, 500);
+  } catch {
+    // The program gave this error a name or message that cannot be read as text.
+  }
   return clip(`Threw ${printed(error)}`, 500);
 }
 

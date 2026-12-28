@@ -190,6 +190,11 @@ print(events)`);
     expect(new Set(refs).size).toBe(5);
     expect(new Set(r.steps.filter((s) => s.fn === 'g').map((s) => s.frame)).size).toBe(1);
   });
+  it('keeps the recording when an error cannot be turned into text', () => {
+    const r = run('class Broken(Exception):\n    def __str__(self):\n        raise ValueError("no")\nx = 1\nraise Broken()');
+    expect(r.ending).toEqual({ kind: 'error', message: 'Broken: <exception str() failed>', line: 5 });
+    expect(r.steps.at(-1)!.values.x!.text).toBe('1');
+  });
   it('records what an async generator yields, and not how Python wraps it', () => {
     const r = run(`class Wait:
     def __await__(self):

@@ -20,6 +20,7 @@ export function Limits() {
       <h2>Working together</h2>
       <ul>
         <li>A room holds up to 40 people, 25 of them with a watch link, 500 notes and the last 20 runs.</li>
+        <li>One person can store about 12 MB of rooms and 5 MB of replays a day. Runs are packed first, so that is a lot of debugging. On a busy day it is less.</li>
         <li>There is no voice, video or chat. Most people keep a call open next to it.</li>
         <li>Anyone with the edit link can edit. You can reset a link, but not remove one person.</li>
         <li>There is no history of the code apart from what each run recorded.</li>

@@ -43,7 +43,8 @@ function build(env: Env, origin: string, caller: string): McpServer {
     const { id, key } = parseLink(room);
     const response = await env.ROOMS.getByName(id).fetch(`${origin}/api/rooms/${id}${path}`, {
       method: body ? 'POST' : 'GET',
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      // The room counts what it stores for whoever uses the assistant.
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'CF-Connecting-IP': caller },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
     const data = await response.json<T & { error?: string }>();

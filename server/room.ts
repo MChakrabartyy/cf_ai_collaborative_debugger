@@ -8,7 +8,7 @@ import { z } from 'zod';
 import type { Change, CreatedRoom, LiveEvent, Note, Replay, Role, RoomView, RunSummary } from '../shared/api';
 import { MAX_SOURCE_LENGTH, MAX_STEPS, type Language, type Run } from '../shared/trace';
 import type { Env } from './env';
-import { callerOf, countReplayFor } from './limits';
+import { callerOf, countBytes, countReplayFor, releaseBytes, visitorOf } from './limits';
 import { bearer, onError, randomId, readJson, Refusal } from './http';
 import { isOwnPresence } from './presence';
 
@@ -32,6 +32,8 @@ const MESSAGES_PER_10_S = { owner: 600, edit: 600, watch: 200 };
  */
 const EDITORS_MS = 50;
 const WATCHERS_MS = 1_000;
+/** A room takes storage in parts of this size, and each part counts towards the limits of whoever needed it. */
+export const STORAGE_BLOCK = 128 * 1024;
 const DAY = 86_400_000;
 export const KEEP_DAYS = 90;
 
@@ -95,6 +97,8 @@ interface Attachment {
   client: number;
   /** Known only to the browser tab that picked the number, so nobody else can use it. */
   tab: string;
+  /** Who the storage that they fill counts for. A hash, not an address. */
+  visitor: string;
   /** It has been sent the whole text. */
   asked?: boolean;
 }
@@ -105,6 +109,10 @@ export interface Seed {
   source: string;
   practice: string | null;
 }
+
+/** Recordings repeat themselves, so they take about a tenth of the space this way. */
+const gzip = (text: string) => new Response(new Response(text).body!.pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+const gunzip = (data: ArrayBuffer) => new Response(new Response(data).body!.pipeThrough(new DecompressionStream('gzip'))).text();
 
 /**
  * One room. Holds the shared text, the recorded runs, notes and suggested
@@ -126,6 +134,9 @@ export class RoomObject extends DurableObject<Env> {
   private passedAt = 0;
   private unsaved: Uint8Array[] = [];
   private saving: ReturnType<typeof setTimeout> | null = null;
+  /** Who typed last, and until when typing is refused because there is no space for it. */
+  private writer: string | null = null;
+  private fullUntil = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -145,12 +156,13 @@ export class RoomObject extends DurableObject<Env> {
       CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE keys (role TEXT PRIMARY KEY, key TEXT NOT NULL);
       CREATE TABLE doc (id INTEGER PRIMARY KEY, data BLOB NOT NULL);
-      CREATE TABLE runs (id TEXT PRIMARY KEY, number INTEGER NOT NULL, summary TEXT NOT NULL, data TEXT NOT NULL);
+      CREATE TABLE runs (id TEXT PRIMARY KEY, number INTEGER NOT NULL, summary TEXT NOT NULL, data BLOB NOT NULL);
       CREATE TABLE notes (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, data TEXT NOT NULL);
       CREATE TABLE changes (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, data TEXT NOT NULL);
-      CREATE TABLE replays (id TEXT PRIMARY KEY);
+      CREATE TABLE replays (id TEXT PRIMARY KEY, bytes INTEGER NOT NULL);
     `);
     this.set('id', id);
+    this.set('paid', String(STORAGE_BLOCK));
     this.set('title', seed.title);
     this.set('language', seed.language);
     if (seed.practice) this.set('practice', seed.practice);
@@ -179,6 +191,7 @@ export class RoomObject extends DurableObject<Env> {
   }
 
   private async remove(): Promise<void> {
+    if (this.removing) return;
     this.removing = true;
     try {
       await this.removeAll();
@@ -190,10 +203,13 @@ export class RoomObject extends DurableObject<Env> {
   private async removeAll(): Promise<void> {
     // A replay that arrived after this would stay public with nobody left to delete it.
     await Promise.allSettled(this.sharing);
-    const replays = this.sql.exec<{ id: string }>('SELECT id FROM replays').toArray();
+    const paid = this.paid();
+    const replays = this.sql.exec<{ id: string; bytes: number }>('SELECT id, bytes FROM replays').toArray();
     if (replays.length > 0) {
       const drop = this.env.DB.prepare('DELETE FROM replays WHERE id = ?');
       await this.env.DB.batch(replays.map((r) => drop.bind(r.id)));
+      await releaseBytes(this.env, 'replays', replays.reduce((sum, r) => sum + r.bytes, 0));
+      this.sql.exec('DELETE FROM replays');
     }
     this.send({ type: 'gone', reason: 'deleted' });
     for (const ws of this.ctx.getWebSockets()) ws.close(4004, 'deleted');
@@ -206,6 +222,45 @@ export class RoomObject extends DurableObject<Env> {
     this.doc = null;
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
+    await releaseBytes(this.env, 'rooms', paid);
+  }
+
+  // ---- Paying for storage --------------------------------------------------
+
+  private paid(): number {
+    return Number(this.get('paid') ?? 0);
+  }
+
+  /** Makes sure that what is stored, and what is about to be, has been counted. Space that was freed is used again. */
+  private async pay(visitor: string, coming = 0): Promise<void> {
+    if (this.removing || !this.exists()) throw new Refusal(404, 'This room was deleted.');
+    const short = this.sql.databaseSize + coming - this.paid();
+    if (short <= 0) return;
+    const bytes = Math.ceil(short / STORAGE_BLOCK) * STORAGE_BLOCK;
+    await countBytes(this.env, visitor, 'rooms', bytes);
+    if (this.removing || !this.exists()) {
+      await releaseBytes(this.env, 'rooms', bytes);
+      throw new Refusal(404, 'This room was deleted.');
+    }
+    this.set('paid', String(this.paid() + bytes));
+  }
+
+  /** Gives back what a replay took, once. */
+  private async forgetReplay(id: string): Promise<void> {
+    if (!this.exists()) return;
+    const [row] = this.sql.exec<{ bytes: number }>('DELETE FROM replays WHERE id = ? RETURNING bytes', id).toArray();
+    if (row) await releaseBytes(this.env, 'replays', row.bytes);
+  }
+
+  /** Text is written first and paid for right after. If that is refused, no more is taken for a minute. */
+  private async payForText(): Promise<void> {
+    if (!this.writer) return;
+    try {
+      await this.pay(this.writer);
+    } catch (error) {
+      this.fullUntil = Date.now() + 60_000;
+      if (!(error instanceof Refusal)) console.error(error);
+    }
   }
 
   // ---- Requests ------------------------------------------------------------
@@ -278,23 +333,25 @@ export class RoomObject extends DurableObject<Env> {
     app.post('/runs', async (c) => {
       can(c.get('role'), 'edit');
       const { by, ...recording } = await readJson(c.req.raw, RunBody, MAX_RUN_BODY);
+      // The number is given after the waiting, so that two runs at once cannot get the same one.
+      const id = randomId(10);
+      const startedAt = Date.now();
+      const packed = await gzip(JSON.stringify(recording));
+      await this.pay(await visitorOf(callerOf(c.req.raw)), packed.byteLength);
       const last = this.sql.exec<{ n: number | null }>('SELECT MAX(number) AS n FROM runs').one().n ?? 0;
-      const run: Run = { id: randomId(10), number: last + 1, ranBy: by, startedAt: Date.now(), ...recording };
+      const run: Run = { id, number: last + 1, ranBy: by, startedAt, ...recording };
       const summary = summarise(run);
-      this.sql.exec('INSERT INTO runs VALUES (?, ?, ?, ?)', run.id, run.number, JSON.stringify(summary), JSON.stringify(run));
+      this.sql.exec('INSERT INTO runs VALUES (?, ?, ?, ?)', run.id, run.number, JSON.stringify(summary), packed);
       this.sql.exec('DELETE FROM runs WHERE number <= ?', run.number - KEEP_RUNS);
       this.send({ type: 'run', run: summary });
       return c.json(summary, 201);
     });
 
-    app.get('/runs/:run', (c) => {
-      c.header('Content-Type', 'application/json');
-      return c.body(this.runText(c.req.param('run')));
-    });
+    app.get('/runs/:run', async (c) => c.json(await this.run(c.req.param('run'))));
 
     app.post('/runs/:run/replay', async (c) => {
       can(c.get('role'), 'edit');
-      const run = this.run(c.req.param('run'));
+      const run = await this.run(c.req.param('run'));
       const full = () => {
         const { n } = this.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM replays').one();
         if (n >= MAX_REPLAYS) throw new Refusal(409, `This room has ${MAX_REPLAYS} replays, which is the most it can share. Delete one first.`);
@@ -302,7 +359,6 @@ export class RoomObject extends DurableObject<Env> {
       full();
       await countReplayFor(this.env, callerOf(c.req.raw));
       if (this.removing || !this.exists()) throw new Refusal(404, 'This room was deleted.');
-      full();
       const replay: Replay = {
         id: randomId(12),
         title: this.get('title')!,
@@ -310,10 +366,23 @@ export class RoomObject extends DurableObject<Env> {
         notes: this.notes().filter((n) => n.runId === run.id),
         createdAt: Date.now(),
       };
+      const data = JSON.stringify(replay);
+      const bytes = new TextEncoder().encode(data).byteLength;
+      await countBytes(this.env, await visitorOf(callerOf(c.req.raw)), 'replays', bytes);
+      if (this.removing || !this.exists()) {
+        await releaseBytes(this.env, 'replays', bytes);
+        throw new Refusal(404, 'This room was deleted.');
+      }
+      try {
+        full();
+      } catch (error) {
+        await releaseBytes(this.env, 'replays', bytes);
+        throw error;
+      }
       // Noted here first, so that deleting the room always finds it.
-      this.sql.exec('INSERT INTO replays VALUES (?)', replay.id);
+      this.sql.exec('INSERT INTO replays VALUES (?, ?)', replay.id, bytes);
       const saving = this.env.DB.prepare('INSERT INTO replays (id, created_at, data) VALUES (?, ?, ?)')
-        .bind(replay.id, replay.createdAt, JSON.stringify(replay))
+        .bind(replay.id, replay.createdAt, data)
         .run();
       this.sharing.add(saving);
       try {
@@ -321,7 +390,7 @@ export class RoomObject extends DurableObject<Env> {
       } catch (error) {
         // It may have been stored all the same. If this fails too, the note above stays.
         await this.env.DB.prepare('DELETE FROM replays WHERE id = ?').bind(replay.id).run();
-        if (this.exists()) this.sql.exec('DELETE FROM replays WHERE id = ?', replay.id);
+        await this.forgetReplay(replay.id);
         throw error;
       } finally {
         this.sharing.delete(saving);
@@ -337,13 +406,15 @@ export class RoomObject extends DurableObject<Env> {
         throw new Refusal(404, 'This room has no such replay.');
       }
       await this.env.DB.prepare('DELETE FROM replays WHERE id = ?').bind(id).run();
-      this.sql.exec('DELETE FROM replays WHERE id = ?', id);
+      await this.forgetReplay(id);
       return c.body(null, 204);
     });
 
     app.post('/notes', async (c) => {
       can(c.get('role'), 'edit');
       const body = await readJson(c.req.raw, NoteBody);
+      // Notes and changes are small, so the next one pays for the last.
+      await this.pay(await visitorOf(callerOf(c.req.raw)));
       if (body.runId !== null) {
         const run = this.runs().find((r) => r.id === body.runId);
         if (!run) throw new Refusal(404, 'That run is no longer in the room.');
@@ -363,6 +434,7 @@ export class RoomObject extends DurableObject<Env> {
     app.post('/changes', async (c) => {
       can(c.get('role'), 'edit');
       const body = await readJson(c.req.raw, ChangeBody);
+      await this.pay(await visitorOf(callerOf(c.req.raw)));
       const count = this.source().split(body.find).length - 1;
       if (count !== 1) {
         throw new Refusal(409, count === 0 ? 'The text to change is not in the code.' : `The text to change appears ${count} times. Include more of the line.`);
@@ -389,7 +461,9 @@ export class RoomObject extends DurableObject<Env> {
 
   // ---- Live connections ----------------------------------------------------
 
-  private join(request: Request, role: Role): Response {
+  private async join(request: Request, role: Role): Promise<Response> {
+    const visitor = await visitorOf(callerOf(request));
+    if (this.removing || !this.exists()) throw new Refusal(404, 'This room was deleted.');
     if (request.headers.get('Upgrade') !== 'websocket') throw new Refusal(426, 'This address is for live connections.');
     const query = new URL(request.url).searchParams;
     const [client, tab] = [Number(query.get('client')), query.get('tab') ?? ''];
@@ -403,7 +477,7 @@ export class RoomObject extends DurableObject<Env> {
     if (role === 'watch' && watching() >= MAX_WATCHING) throw new Refusal(503, `${MAX_WATCHING} people are watching this room, which is the most it takes.`);
     const { 0: theirs, 1: ours } = new WebSocketPair();
     this.ctx.acceptWebSocket(ours);
-    ours.serializeAttachment({ role, client, tab } satisfies Attachment);
+    ours.serializeAttachment({ role, client, tab, visitor } satisfies Attachment);
 
     const hello = encoding.createEncoder();
     encoding.writeVarUint(hello, SYNC);
@@ -444,6 +518,8 @@ export class RoomObject extends DurableObject<Env> {
         sync.readSyncStep1(decoder, reply, doc);
         ws.send(encoding.toUint8Array(reply));
       } else if (role !== 'watch') {
+        if (Date.now() < this.fullUntil) return ws.close(1009, 'no space');
+        this.writer = attachment.visitor;
         // Most of a long history is text that was replaced since, so drop that before saying no.
         if (this.docBytes > MAX_DOC_BYTES) this.compact();
         if (this.docBytes > MAX_DOC_BYTES) return ws.close(1009, 'room is full');
@@ -565,6 +641,7 @@ export class RoomObject extends DurableObject<Env> {
     this.sql.exec('INSERT INTO doc (data) VALUES (?)', Y.mergeUpdates(this.unsaved));
     this.unsaved = [];
     this.send({ type: 'saved' });
+    void this.payForText();
   }
 
   private savedParts(): number {
@@ -584,6 +661,7 @@ export class RoomObject extends DurableObject<Env> {
     this.docBytes = whole.byteLength;
     this.unsaved = [];
     this.send({ type: 'saved' });
+    void this.payForText();
   }
 
   private source(): string {
@@ -634,17 +712,14 @@ export class RoomObject extends DurableObject<Env> {
     return this.sql.exec<{ summary: string }>('SELECT summary FROM runs ORDER BY number').toArray().map((r) => JSON.parse(r.summary));
   }
 
-  private runText(id: string): string {
-    const query = id === 'latest'
-      ? this.sql.exec<{ data: string }>('SELECT data FROM runs ORDER BY number DESC LIMIT 1')
-      : this.sql.exec<{ data: string }>('SELECT data FROM runs WHERE id = ?', id);
-    const row = query.toArray()[0];
+  private async run(id: string): Promise<Run> {
+    const columns = 'SELECT id, summary, data FROM runs';
+    const [row] = (id === 'latest'
+      ? this.sql.exec<{ id: string; summary: string; data: ArrayBuffer }>(`${columns} ORDER BY number DESC LIMIT 1`)
+      : this.sql.exec<{ id: string; summary: string; data: ArrayBuffer }>(`${columns} WHERE id = ?`, id)).toArray();
     if (!row) throw new Refusal(404, id === 'latest' ? 'Nothing has been run in this room yet.' : 'That run is no longer in the room.');
-    return row.data;
-  }
-
-  private run(id: string): Run {
-    return JSON.parse(this.runText(id));
+    const { number, ranBy, startedAt } = JSON.parse(row.summary) as RunSummary;
+    return { id: row.id, number, ranBy, startedAt, ...JSON.parse(await gunzip(row.data)) };
   }
 
   private notes(): Note[] {
