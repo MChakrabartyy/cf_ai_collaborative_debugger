@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { PRACTICE, practiceBySlug, type PracticeBug } from '../../shared/practice';
+import { PRACTICE, type PracticeBug } from '../../shared/practice';
 import type { Language } from '../../shared/trace';
 import { Listing } from '../player';
 import { useTitle } from '../router';
@@ -14,22 +14,19 @@ const Outcome = ({ bug }: { bug: PracticeBug }) => (
   </dl>
 );
 
-/** A few bugs as rows, each one a button that opens a room. */
-export function BugRows({ slugs }: { slugs: string[] }) {
+export function BugCards({ bugs }: { bugs: PracticeBug[] }) {
   return (
-    <ul className="bug-rows">
-      {slugs.map((slug) => {
-        const bug = practiceBySlug(slug)!;
-        return (
-          <li key={slug}>
-            <OpenRoom room={{ practice: slug }} className="bug-row" busy={<strong>Opening…</strong>}>
-              <strong>{bug.title}</strong>
-              <Outcome bug={bug} />
-              <span className="meta">{languageName[bug.language]}</span>
-            </OpenRoom>
-          </li>
-        );
-      })}
+    <ul className="bugs">
+      {bugs.map((bug) => (
+        <li key={bug.slug}>
+          <Listing source={bug.source} language={bug.language} line={null} />
+          <p className="meta">{languageName[bug.language]}. {levels[bug.level]}.</p>
+          <h2>{bug.title}</h2>
+          <p>{bug.symptom}</p>
+          <Outcome bug={bug} />
+          <OpenRoom room={{ practice: bug.slug }} className="button small">Open in a room</OpenRoom>
+        </li>
+      ))}
     </ul>
   );
 }
@@ -45,20 +42,7 @@ export function Practice() {
           <button key={l} type="button" aria-pressed={language === l} onClick={() => setLanguage(l)}>{l === 'all' ? `All ${PRACTICE.length}` : languageName[l]}</button>
         ))}
       </div>
-      <ul className="bugs">
-        {bugs.map((bug) => (
-          <li key={bug.slug}>
-            <div>
-              <h2>{bug.title}</h2>
-              <p>{bug.symptom}</p>
-              <Outcome bug={bug} />
-              <p className="meta">{languageName[bug.language]}. {levels[bug.level]}.</p>
-              <OpenRoom room={{ practice: bug.slug }}>Open in a room</OpenRoom>
-            </div>
-            <Listing source={bug.source} line={null} />
-          </li>
-        ))}
-      </ul>
+      <BugCards bugs={bugs} />
     </Page>
   );
 }

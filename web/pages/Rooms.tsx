@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api, forgetRoom, knownRooms, mergeRooms, saveRooms, type KnownRoom } from '../api';
 import { Link, useTitle } from '../router';
-import { BugRows } from './Practice';
+import { practiceBySlug } from '../../shared/practice';
+import { BugCards } from './Practice';
 import { ago, languageName, Page, useMe } from '../ui';
 
 export function Rooms() {
@@ -28,7 +29,7 @@ export function Rooms() {
       {rooms.length === 0 ? (
         <>
           <h2 className="first">Nothing here yet. Start with one of these.</h2>
-          <BugRows slugs={['cart-total', 'missing-user', 'even-numbers']} />
+          <BugCards bugs={['cart-total', 'missing-user', 'even-numbers'].map((slug) => practiceBySlug(slug)!)} />
           <p>Or <Link href="/new">paste your own code</Link>.</p>
         </>
       ) : (

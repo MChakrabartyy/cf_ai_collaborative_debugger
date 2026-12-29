@@ -1,55 +1,59 @@
 # How CollabCode looks
 
-Read this before changing a page. The values live in `web/style.css`; this file says what they are for.
+Read this before changing a page. The values live in `web/style.css` (base), `web/ide.css` (the editor) and `web/home.css` (page frame and home page). This file says what they are for.
 
 ## The idea
 
-A run is a strip of recorded steps, and the strip is yellow. Everything else follows from it.
+The product is a code editor that plays back a recorded run, so the whole site looks like that editor: near-black, quiet, with one mint accent. The layout follows a dark product landing page that the owner picked as the reference. The code is our own.
 
-- **Yellow means the recording.** It holds the steps in a room, the top of every page, the current line of code and the footer. Do not use it as decoration.
-- **Red means the run went wrong here.** The step, its line and the value turn red together. Nothing else on the site is red except an error message and a delete button.
-- **The logo is three steps,** the middle one gone wrong.
-- **Show a real run.** The home page demo, the values under it and the assistant's answer all come from one recording (`web/demo.json`), and the room pictures are photographs of the app. Never draw a fake screen, and never invent people, reviews or numbers. Noor and Theo are example names and the page says so.
+- **Mint means where you are.** The open step, its line, the active tab, the Run button. One card on the home page is solid mint. Do not spend it on anything else.
+- **Red means the run went wrong here.** The step, its line and the value turn red together. Otherwise red is only for errors and deleting.
+- **There is one editor.** `web/ide.tsx` draws the room, the replay and the example on the home page. What a visitor sees on the home page is what they get.
+- **Show a real run.** The example plays two recordings (`web/demo.json`), before and after its fix. Never draw a fake screen, and never invent people, reviews or numbers. Noor and Theo are example names.
+
+## The editor
+
+| Part | Holds |
+| --- | --- |
+| Title bar | Room name, who is here, Share, Run |
+| Rail | Opens the side panel: Variables, Runs, People. Also shows and hides the notes |
+| Side panel | Variables, every value one of them had, the call stack |
+| Tabs | The shared code, and the code as an older run had it |
+| Step bar | First, back, forward, last |
+| Bottom panel | Steps, Output |
+| Notes | Suggested changes, notes, built-in checks |
+| Status bar | Connection, saving, line, language |
+
+It measures its own width, not the window's. Under 1080 px the notes become a tab. Under 720 px the side panel does too, and the step bar moves to the bottom, within reach of a thumb.
 
 ## Colours
 
-| Name | Value | For | Contrast |
-| --- | --- | --- | --- |
-| `--ink` | #17161a | Text, buttons, the dark band | 18.0 on white, 12.6 on yellow |
-| `--soft` | #5d5a64 | Second-rank text | 6.7 on white, 4.7 on yellow |
-| `--line` | #d9d7dd | Hairlines | |
-| `--tape` | #ffd43d | The recording | 12.6 on ink |
-| `--tape-pale` | #fff3bf | One step | 16.1 under ink |
-| `--wrong` | #b3261e | Where it went wrong | 6.5 with white |
-| `--blue` | #1f4fd8 | Hover, focus, notes | 6.6 on white, 4.7 on yellow |
+| Name | Value | For |
+| --- | --- | --- |
+| `--bg` | #101312 | Pages |
+| `--panel` | #151918 | Dialogs, inputs |
+| `--ink` | #e7eceb | Text, main buttons |
+| `--soft` | #9ca8a4 | Second-rank text |
+| `--mint` | #50fdd8 | Where you are, focus |
+| `--wrong` | #ff8a7d | Where it went wrong, as text |
+| `--wrong-fill` | #8c2a20 | Where it went wrong, as a step |
 
-Red is never the only sign: the text beside it says what happened.
+Colour is never the only sign: the text beside it says what happened. The eight name colours in `web/room/useRoom.ts` all pass 4.5 to 1 under white initials.
 
 ## Type
 
-Familjen Grotesk for words, DM Mono for anything a program said: code, values, output. Both are served from the site itself.
+Inter for words, JetBrains Mono for anything a program said: code, values, output. Ligatures are off in code, because `<=` has to look like what was typed. Both fonts are served from the site itself.
 
-| Where | Size |
-| --- | --- |
-| Home headline | 40 to 76 px |
-| Page title | 38 to 60 px |
-| Section heading | 34 px on the home page, 25 px elsewhere |
-| Text | 17 px, line height 1.5 |
-| Small text | 15 px. In the strip, 13 px |
+Headlines are 62 px on the home page and 52 px elsewhere, 32 to 40 px on phones. Text is 16 to 18 px. The editor uses 12 to 15 px, and 16 px in phone inputs so that the page does not zoom.
 
 ## Layout
 
-- Content is at most 1240 px wide, with 32 px at the sides and 18 px on phones.
-- Pages change at 1000 px and 760 px. Nothing may scroll sideways at 360 px, and a test checks it.
-- Corners are 6 px on controls, 8 px on the demo and pictures, 4 px on steps.
-- Lists are rows with hairlines. No card grids and no shadows.
-- The home page ends on the form that opens a room, because that is the job.
+- Pages are at most 1220 px wide and change at 1260, 1100, 960 and 760 px. Nothing may scroll sideways at 360 px, and a test checks it.
+- Every page starts with a rounded panel that has a mint glow and a faint grid. The menu sits inside it.
 
 ## Movement
 
-Only things you touch move. `web/press.ts` marks the pressed control, and the style sheet does the rest: it gives a little in 80 ms, lights up from the point that was touched, and springs back in 480 ms. The keyboard gets the same answer. People who ask their device for less movement get the light without the movement.
-
-Focus is a 3 px outline, blue on light and yellow on dark.
+Sections of the home page fade and slide in once. Pressed controls give a little and light up where they were touched (`web/press.ts`). People who ask their device for less movement get neither the slide nor the give.
 
 ## Words
 

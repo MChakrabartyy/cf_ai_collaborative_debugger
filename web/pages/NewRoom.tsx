@@ -24,7 +24,7 @@ print(total, "minutes")  # It should be 100.
 };
 const isStarter = (code: string) => Object.values(STARTERS).includes(code);
 
-export function RoomForm({ withTitle }: { withTitle?: boolean }) {
+function RoomForm() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [language, setLanguage] = useState<Language>('javascript');
@@ -46,18 +46,16 @@ export function RoomForm({ withTitle }: { withTitle?: boolean }) {
         });
       }}
     >
-      {withTitle && (
-        <label>What are you trying to find out? <small>Optional</small>
-          <input name="title" maxLength={80} placeholder="Why is the total wrong?" />
-        </label>
-      )}
+      <label>What are you trying to find out? <small>Optional</small>
+        <input name="title" maxLength={80} placeholder="Why is the total wrong?" />
+      </label>
       <fieldset>
         <legend>Language</legend>
         <label className="choice"><input type="radio" name="language" checked={language === 'javascript'} onChange={() => pick('javascript')} /> JavaScript or TypeScript</label>
         <label className="choice"><input type="radio" name="language" checked={language === 'python'} onChange={() => pick('python')} /> Python</label>
       </fieldset>
       <label>Code <small>{isStarter(source) ? 'This one has a bug in it. Paste over it, or go and find it.' : ''}</small>
-        <textarea rows={withTitle ? 12 : 9} spellCheck={false} maxLength={MAX_SOURCE_LENGTH} className="mono" value={source} onChange={(e) => setSource(e.target.value)} onFocus={(e) => isStarter(source) && e.target.select()} />
+        <textarea rows={12} spellCheck={false} maxLength={MAX_SOURCE_LENGTH} className="mono" value={source} onChange={(e) => setSource(e.target.value)} onFocus={(e) => isStarter(source) && e.target.select()} />
       </label>
       {error && <p role="alert" className="error">{error}</p>}
       <button className="button" disabled={busy}>{busy ? 'Opening…' : 'Open this in a room'}</button>
@@ -69,7 +67,7 @@ export function NewRoom() {
   useTitle('New room');
   return (
     <Page narrow title="Open a room" lead="You get a link to share. Whoever has it can join, and nobody else can find the room.">
-      <RoomForm withTitle />
+      <RoomForm />
       <p>No code at hand? <Link href="/practice">Start from a practice bug.</Link></p>
     </Page>
   );
