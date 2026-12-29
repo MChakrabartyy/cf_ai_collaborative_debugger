@@ -10,7 +10,31 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, { key, method, body }: { key?: string; method?: string; body?: unknown } = {}): Promise<T> {
+interface Options {
+  key?: string;
+  method?: string;
+  body?: unknown;
+}
+
+/**
+ * Reads are tried again after a lost connection or a crash, since a restarting room drops what it was sent.
+ * Writes are not, because the first one may have worked. Neither are our own refusals, such as a 503 for a full room.
+ */
+const WAITS = [500, 1500];
+export async function api<T>(path: string, options: Options = {}): Promise<T> {
+  const reads = !options.body && (options.method ?? 'GET') === 'GET';
+  for (const wait of reads ? WAITS : []) {
+    try {
+      return await once<T>(path, options);
+    } catch (e) {
+      if (!(e instanceof ApiError) || (e.status !== 0 && (e.status < 500 || e.status === 503))) throw e;
+      await new Promise((done) => setTimeout(done, wait));
+    }
+  }
+  return once<T>(path, options);
+}
+
+async function once<T>(path: string, { key, method, body }: Options): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {

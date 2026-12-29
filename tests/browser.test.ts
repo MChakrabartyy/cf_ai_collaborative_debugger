@@ -28,6 +28,7 @@ async function person(name: string, width = 1300): Promise<Page> {
   const page = await context.newPage();
   page.setDefaultTimeout(12_000);
   page.on('pageerror', (e) => problems.push(e.message));
+  page.on('console', (m) => void (m.text().includes('Content Security Policy') && problems.push(m.text().slice(0, 200))));
   return page;
 }
 let visitors = 0;
@@ -192,6 +193,28 @@ except BaseException as e:
     await page.getByRole('button', { name: 'Run', exact: true }).waitFor();
     expect(await page.getByText('watch only').count()).toBe(0);
     await page.context().close();
+  });
+
+  it('opens the room and its run even when each first request is lost', async () => {
+    const made = await room({ title: 'Shaky', source: 'console.log("still here")' });
+    const ana = await person('Ana');
+    await ana.goto(link(made));
+    await run(ana);
+    await ana.locator('.cell').first().waitFor();
+    const ben = await person('Ben');
+    const tries = new Map<string, number>();
+    await ben.route(`**/api/rooms/${made.id}{,/runs/*}`, (route) => {
+      const url = route.request().url();
+      const n = (tries.get(url) ?? 0) + 1;
+      tries.set(url, n);
+      if (n > 1) return route.continue();
+      return url.includes('/runs/') ? route.fulfill({ status: 500, body: '' }) : route.abort();
+    });
+    await ben.goto(link(made));
+    await ben.locator('.cell').first().waitFor();
+    expect(tries.size).toBe(2);
+    await ana.context().close();
+    await ben.context().close();
   });
 
   it('stays on the newest run when an older one loads late', async () => {
