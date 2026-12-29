@@ -17,7 +17,18 @@ const app = new Hono<{ Bindings: Env }>();
 app.onError(onError);
 app.notFound((c) => c.json({ error: 'There is nothing at this address.' }, 404));
 
-// Before anything else, so a flood of bad keys never reaches a room or the database.
+// What is not a file: links to rooms and replays, and addresses that do not exist.
+app.use(async (c, next) => {
+  const { pathname } = new URL(c.req.url);
+  if (pathname === '/mcp' || pathname.startsWith('/api/')) return next();
+  // Files are cached for a year. One that is missing, as in the middle of an update, must not be.
+  if (/^\/(assets|python|runner)\//.test(pathname)) return c.text('There is no such file.', 404, { 'Cache-Control': 'no-store' });
+  const page = await c.env.ASSETS.fetch(new URL('/', c.req.url));
+  const known = /^\/(r\/\w{10}|replay\/\w+)\/?$/.test(pathname);
+  return new Response(page.body, { status: known ? page.status : 404, headers: page.headers });
+});
+
+// Before the rest, so a flood of bad keys never reaches a room or the database.
 app.use(async (c, next) => {
   await slowDown(c.env, 'requests', callerOf(c.req.raw));
   await next();

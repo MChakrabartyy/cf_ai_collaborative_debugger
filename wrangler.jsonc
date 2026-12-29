@@ -7,7 +7,8 @@
   "assets": {
     "directory": "dist",
     "binding": "ASSETS",
-    "not_found_handling": "single-page-application",
+    // The Worker answers for what is not a file, so that a missing script is never answered with a page.
+    "not_found_handling": "none",
     "run_worker_first": ["/api/*", "/mcp"]
   },
   "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "RoomObject" }, { "name": "TOOLS", "class_name": "ToolsObject" }, { "name": "LIMITS", "class_name": "LimitsObject" }] },
