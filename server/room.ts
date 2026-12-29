@@ -34,6 +34,8 @@ const EDITORS_MS = 50;
 const WATCHERS_MS = 1_000;
 /** A room takes storage in parts of this size, and each part counts towards the limits of whoever needed it. */
 export const STORAGE_BLOCK = 128 * 1024;
+/** What the database may need on top of the data itself. It grows in pages of 4 KB. */
+const SPARE = 16 * 1024;
 const DAY = 86_400_000;
 export const KEEP_DAYS = 90;
 
@@ -110,6 +112,7 @@ export interface Seed {
   practice: string | null;
 }
 
+const sizeOf = (data: unknown) => new TextEncoder().encode(JSON.stringify(data)).byteLength;
 /** Recordings repeat themselves, so they take about a tenth of the space this way. */
 const gzip = (text: string) => new Response(new Response(text).body!.pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
 const gunzip = (data: ArrayBuffer) => new Response(new Response(data).body!.pipeThrough(new DecompressionStream('gzip'))).text();
@@ -133,9 +136,12 @@ export class RoomObject extends DurableObject<Env> {
   private passing: { timer: ReturnType<typeof setTimeout>; at: number } | null = null;
   private passedAt = 0;
   private unsaved: Uint8Array[] = [];
+  private unsavedBytes = 0;
   private saving: ReturnType<typeof setTimeout> | null = null;
-  /** Who typed last, and until when typing is refused because there is no space for it. */
-  private writer: string | null = null;
+  /** Bytes waiting to be counted, and the count that is under way. */
+  private coming = 0;
+  private paying: Promise<void> | null = null;
+  /** Until when typing is refused because there is no space for it. */
   private fullUntil = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -216,6 +222,7 @@ export class RoomObject extends DurableObject<Env> {
     if (this.saving) clearTimeout(this.saving);
     this.saving = null;
     this.unsaved = [];
+    this.unsavedBytes = 0;
     if (this.passing) clearTimeout(this.passing.timer);
     this.passing = null;
     this.typed = [];
@@ -231,11 +238,25 @@ export class RoomObject extends DurableObject<Env> {
     return Number(this.get('paid') ?? 0);
   }
 
-  /** Makes sure that what is stored, and what is about to be, has been counted. Space that was freed is used again. */
-  private async pay(visitor: string, coming = 0): Promise<void> {
-    if (this.removing || !this.exists()) throw new Refusal(404, 'This room was deleted.');
-    const short = this.sql.databaseSize + coming - this.paid();
-    if (short <= 0) return;
+  /** Counts space for some bytes and then stores them. If there is no space, nothing is stored. */
+  private async keep<T>(visitor: string, bytes: number, store: () => T): Promise<T> {
+    this.coming += bytes;
+    try {
+      for (;;) {
+        if (this.removing || !this.exists()) throw new Refusal(404, 'This room was deleted.');
+        // Space that was freed is used again.
+        const short = this.sql.databaseSize + SPARE + this.unsavedBytes + this.coming - this.paid();
+        if (short <= 0) return store();
+        // One at a time. Whoever waited looks again, and pays for what is still missing.
+        if (this.paying) await this.paying.catch(() => {});
+        else await (this.paying = this.pay(visitor, short).finally(() => (this.paying = null)));
+      }
+    } finally {
+      this.coming -= bytes;
+    }
+  }
+
+  private async pay(visitor: string, short: number): Promise<void> {
     const bytes = Math.ceil(short / STORAGE_BLOCK) * STORAGE_BLOCK;
     await countBytes(this.env, visitor, 'rooms', bytes);
     if (this.removing || !this.exists()) {
@@ -250,17 +271,6 @@ export class RoomObject extends DurableObject<Env> {
     if (!this.exists()) return;
     const [row] = this.sql.exec<{ bytes: number }>('DELETE FROM replays WHERE id = ? RETURNING bytes', id).toArray();
     if (row) await releaseBytes(this.env, 'replays', row.bytes);
-  }
-
-  /** Text is written first and paid for right after. If that is refused, no more is taken for a minute. */
-  private async payForText(): Promise<void> {
-    if (!this.writer) return;
-    try {
-      await this.pay(this.writer);
-    } catch (error) {
-      this.fullUntil = Date.now() + 60_000;
-      if (!(error instanceof Refusal)) console.error(error);
-    }
   }
 
   // ---- Requests ------------------------------------------------------------
@@ -337,12 +347,14 @@ export class RoomObject extends DurableObject<Env> {
       const id = randomId(10);
       const startedAt = Date.now();
       const packed = await gzip(JSON.stringify(recording));
-      await this.pay(await visitorOf(callerOf(c.req.raw)), packed.byteLength);
-      const last = this.sql.exec<{ n: number | null }>('SELECT MAX(number) AS n FROM runs').one().n ?? 0;
-      const run: Run = { id, number: last + 1, ranBy: by, startedAt, ...recording };
-      const summary = summarise(run);
-      this.sql.exec('INSERT INTO runs VALUES (?, ?, ?, ?)', run.id, run.number, JSON.stringify(summary), packed);
-      this.sql.exec('DELETE FROM runs WHERE number <= ?', run.number - KEEP_RUNS);
+      const summary = await this.keep(await visitorOf(callerOf(c.req.raw)), packed.byteLength, () => {
+        const last = this.sql.exec<{ n: number | null }>('SELECT MAX(number) AS n FROM runs').one().n ?? 0;
+        const run: Run = { id, number: last + 1, ranBy: by, startedAt, ...recording };
+        const summary = summarise(run);
+        this.sql.exec('INSERT INTO runs VALUES (?, ?, ?, ?)', run.id, run.number, JSON.stringify(summary), packed);
+        this.sql.exec('DELETE FROM runs WHERE number <= ?', run.number - KEEP_RUNS);
+        return summary;
+      });
       this.send({ type: 'run', run: summary });
       return c.json(summary, 201);
     });
@@ -413,15 +425,16 @@ export class RoomObject extends DurableObject<Env> {
     app.post('/notes', async (c) => {
       can(c.get('role'), 'edit');
       const body = await readJson(c.req.raw, NoteBody);
-      // Notes and changes are small, so the next one pays for the last.
-      await this.pay(await visitorOf(callerOf(c.req.raw)));
-      if (body.runId !== null) {
-        const run = this.runs().find((r) => r.id === body.runId);
-        if (!run) throw new Refusal(404, 'That run is no longer in the room.');
-        if (body.step !== null && body.step >= run.stepCount) throw new Refusal(400, `That run has ${run.stepCount} steps.`);
-      }
-      const step = body.runId === null ? null : body.step;
-      return c.json(this.addNote({ runId: body.runId, step, author: body.by, kind: body.kind, text: body.text }), 201);
+      const note = await this.keep(await visitorOf(callerOf(c.req.raw)), sizeOf(body), () => {
+        if (body.runId !== null) {
+          const run = this.runs().find((r) => r.id === body.runId);
+          if (!run) throw new Refusal(404, 'That run is no longer in the room.');
+          if (body.step !== null && body.step >= run.stepCount) throw new Refusal(400, `That run has ${run.stepCount} steps.`);
+        }
+        const step = body.runId === null ? null : body.step;
+        return this.addNote({ runId: body.runId, step, author: body.by, kind: body.kind, text: body.text });
+      });
+      return c.json(note, 201);
     });
 
     app.delete('/notes/:note', (c) => {
@@ -434,24 +447,33 @@ export class RoomObject extends DurableObject<Env> {
     app.post('/changes', async (c) => {
       can(c.get('role'), 'edit');
       const body = await readJson(c.req.raw, ChangeBody);
-      await this.pay(await visitorOf(callerOf(c.req.raw)));
-      const count = this.source().split(body.find).length - 1;
-      if (count !== 1) {
-        throw new Refusal(409, count === 0 ? 'The text to change is not in the code.' : `The text to change appears ${count} times. Include more of the line.`);
-      }
-      return c.json(this.addChange(body.by, body.why, body.find, body.replace), 201);
+      const change = await this.keep(await visitorOf(callerOf(c.req.raw)), sizeOf(body), () => {
+        const count = this.source().split(body.find).length - 1;
+        if (count !== 1) {
+          throw new Refusal(409, count === 0 ? 'The text to change is not in the code.' : `The text to change appears ${count} times. Include more of the line.`);
+        }
+        return this.addChange(body.by, body.why, body.find, body.replace);
+      });
+      return c.json(change, 201);
     });
 
     app.post('/changes/:change', async (c) => {
       can(c.get('role'), 'edit');
       const body = await readJson(c.req.raw, z.object({ by: name, decision: z.enum(['accept', 'decline']) }));
-      const row = this.sql.exec<{ data: string }>('SELECT data FROM changes WHERE id = ?', c.req.param('change')).toArray()[0];
-      if (!row) throw new Refusal(404, 'There is no such change.');
-      const change = JSON.parse(row.data) as Change;
-      if (change.status !== 'open') throw new Refusal(409, `This change was already ${change.status}.`);
-      change.decidedBy = body.by;
-      change.status = body.decision === 'decline' ? 'declined' : this.apply(change) ? 'accepted' : 'outdated';
-      this.sql.exec('UPDATE changes SET data = ? WHERE id = ?', JSON.stringify(change), change.id);
+      const read = () => {
+        const row = this.sql.exec<{ data: string }>('SELECT data FROM changes WHERE id = ?', c.req.param('change')).toArray()[0];
+        if (!row) throw new Refusal(404, 'There is no such change.');
+        const change = JSON.parse(row.data) as Change;
+        if (change.status !== 'open') throw new Refusal(409, `This change was already ${change.status}.`);
+        return change;
+      };
+      const change = await this.keep(await visitorOf(callerOf(c.req.raw)), sizeOf(read()), () => {
+        const change = read(); // Someone else may have decided while the space was counted.
+        change.decidedBy = body.by;
+        change.status = body.decision === 'decline' ? 'declined' : this.apply(change) ? 'accepted' : 'outdated';
+        this.sql.exec('UPDATE changes SET data = ? WHERE id = ?', JSON.stringify(change), change.id);
+        return change;
+      });
       this.send({ type: 'change', change });
       return c.json(change);
     });
@@ -488,7 +510,7 @@ export class RoomObject extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: theirs, headers: { 'Sec-WebSocket-Protocol': 'collabcode' } });
   }
 
-  override webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void {
+  override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     if (ws.readyState !== WebSocket.OPEN) return; // Sent before it noticed that we hung up.
     // A ping is answered without waking the room, and a room's page sends no other text.
     if (typeof message === 'string') return ws.close(1003, 'unexpected text');
@@ -519,13 +541,20 @@ export class RoomObject extends DurableObject<Env> {
         ws.send(encoding.toUint8Array(reply));
       } else if (role !== 'watch') {
         if (Date.now() < this.fullUntil) return ws.close(1009, 'no space');
-        this.writer = attachment.visitor;
-        // Most of a long history is text that was replaced since, so drop that before saying no.
-        if (this.docBytes > MAX_DOC_BYTES) this.compact();
-        if (this.docBytes > MAX_DOC_BYTES) return ws.close(1009, 'room is full');
-        Y.applyUpdate(doc, decoding.readVarUint8Array(decoder));
+        const update = decoding.readVarUint8Array(decoder);
+        await this.keep(attachment.visitor, update.byteLength, () => {
+          // Most of a long history is text that was replaced since, so drop that before saying no.
+          if (this.docBytes > MAX_DOC_BYTES) this.compact();
+          if (this.docBytes > MAX_DOC_BYTES) return ws.close(1009, 'room is full');
+          Y.applyUpdate(this.document(), update);
+        });
       }
     } catch (error) {
+      if (error instanceof Refusal) {
+        // No more is taken for a minute, so that asking again and again costs nothing.
+        this.fullUntil = Date.now() + 60_000;
+        return ws.close(1009, 'no space');
+      }
       console.error(error);
       ws.close(1007, 'unreadable message');
     }
@@ -625,6 +654,7 @@ export class RoomObject extends DurableObject<Env> {
       this.typed.push(update);
       this.passSoon(EDITORS_MS);
       this.unsaved.push(update);
+      this.unsavedBytes += update.byteLength;
       this.docBytes += update.byteLength;
       // One write for a second of typing, to stay inside the free allowance.
       this.saving ??= setTimeout(() => this.save(), 1000);
@@ -640,8 +670,8 @@ export class RoomObject extends DurableObject<Env> {
     if (this.docBytes > MAX_DOC_BYTES || this.savedParts() >= 50) return this.compact();
     this.sql.exec('INSERT INTO doc (data) VALUES (?)', Y.mergeUpdates(this.unsaved));
     this.unsaved = [];
+    this.unsavedBytes = 0;
     this.send({ type: 'saved' });
-    void this.payForText();
   }
 
   private savedParts(): number {
@@ -660,8 +690,8 @@ export class RoomObject extends DurableObject<Env> {
     this.saving = null;
     this.docBytes = whole.byteLength;
     this.unsaved = [];
+    this.unsavedBytes = 0;
     this.send({ type: 'saved' });
-    void this.payForText();
   }
 
   private source(): string {
