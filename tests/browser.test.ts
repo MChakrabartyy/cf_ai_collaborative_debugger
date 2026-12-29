@@ -385,6 +385,26 @@ except BaseException as e:
     }
   });
 
+  it('keeps a half-written note while the person looks elsewhere', async () => {
+    const page = await person('Ana', 390);
+    await page.goto(link(await room({ source: 'console.log(1);' })));
+    await run(page);
+    await page.locator('.cell').first().waitFor();
+    await panel(page, 'Notes');
+    await page.getByLabel('Note on step 1').fill('It starts here');
+    await panel(page, 'Output');
+    await panel(page, 'Notes');
+    expect(await page.getByLabel('Note on step 1').inputValue()).toBe('It starts here');
+    await page.setViewportSize({ width: 1300, height: 800 });
+    await page.getByRole('button', { name: 'Notes', exact: true }).click();
+    await page.getByRole('button', { name: 'Notes', exact: true }).click();
+    expect(await page.getByLabel('Note on step 1').inputValue()).toBe('It starts here');
+    await page.getByRole('button', { name: 'Add note' }).click();
+    await page.locator('.notes').getByText('It starts here').waitFor();
+    expect(await page.getByLabel('Note on step 1').inputValue()).toBe('');
+    await page.context().close();
+  });
+
   it('opens each side panel, and shows the code as an older run had it', async () => {
     const page = await person('Ana');
     await page.goto(link(await room({ source: 'const a = 1;\nconsole.log(a);' })));
