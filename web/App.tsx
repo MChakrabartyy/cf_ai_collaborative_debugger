@@ -9,9 +9,29 @@ import { ReplayPage } from './pages/Replay';
 import { Rooms } from './pages/Rooms';
 import { Status } from './pages/Status';
 import { useHash, usePath } from './router';
+import { Page } from './ui';
 
 // The editor is the heaviest part, so other pages load without it.
-const Room = lazy(() => import('./room/Room'));
+const Room = lazy(() =>
+  import('./room/Room').catch(() => {
+    // An update replaces the files, so a page opened before it asks for one that is gone. Loading the page again fixes that.
+    const [visit] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
+    if (visit?.type !== 'reload') {
+      location.reload();
+      return new Promise<never>(() => {});
+    }
+    return { default: RoomDidNotLoad };
+  }),
+);
+
+function RoomDidNotLoad(_: { id: string; link: string }) {
+  return (
+    <Page narrow title="The room did not load">
+      <p>Your work is safe. Check your connection, then try again.</p>
+      <button className="button" onClick={() => location.reload()}>Try again</button>
+    </Page>
+  );
+}
 
 export function App() {
   const path = usePath().replace(/\/$/, '') || '/';

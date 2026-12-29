@@ -327,6 +327,28 @@ describe('MCP', () => {
   });
 });
 
+describe('the pages', () => {
+  const get = async (path: string) => {
+    const r = await fetch(server.url + path, { redirect: 'manual', headers: { Accept: 'text/html,*/*' } });
+    return { status: r.status, type: r.headers.get('content-type') ?? '', cache: r.headers.get('cache-control') ?? '', csp: r.headers.get('content-security-policy') ?? '' };
+  };
+  it('are all there, and an unknown address says so', async () => {
+    for (const path of ['/', '/new', '/practice', '/rooms', '/docs', '/limits', '/privacy', '/status', '/account', '/r/abcdefghij', '/replay/abc']) {
+      const page = await get(path);
+      expect(page, path).toMatchObject({ status: 200, type: expect.stringContaining('text/html'), csp: expect.stringContaining("frame-ancestors 'none'") });
+    }
+    expect(await get('/nowhere')).toMatchObject({ status: 404, type: expect.stringContaining('text/html'), csp: expect.stringContaining("frame-ancestors 'none'") });
+  });
+  it('do not stand in for a file that is missing, which browsers would then keep for a year', async () => {
+    for (const path of ['/assets/index-gone.js', '/assets/index-gone.css', '/python/0/gone.wasm']) {
+      const file = await get(path);
+      expect(file.status, path).toBe(404);
+      expect(file.type).not.toContain('html');
+      expect(file.cache).toBe('no-store');
+    }
+  });
+});
+
 describe('protection', () => {
   it('counts one IPv6 network as one visitor', () => {
     expect(network('2001:db8:1:2:aaaa::1')).toBe(network('2001:0db8:1:2:bbbb:1:2:3'));

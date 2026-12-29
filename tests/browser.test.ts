@@ -217,6 +217,16 @@ except BaseException as e:
     await ben.context().close();
   });
 
+  it('loads the page again when the code for the room has moved', async () => {
+    const page = await person('Ana');
+    let lost = 0;
+    await page.route('**/assets/Room-*.js', (route) => (lost++ === 0 ? route.fulfill({ status: 404, body: '' }) : route.continue()));
+    await page.goto(link(await room({ source: 'console.log(1)' })));
+    await page.locator('.cm-content').waitFor();
+    expect(lost).toBe(2);
+    await page.context().close();
+  });
+
   it('stays on the newest run when an older one loads late', async () => {
     const made = await room({ title: 'Late', source: '1' });
     const post = async (source: string) => {
