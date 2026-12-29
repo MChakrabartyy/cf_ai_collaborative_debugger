@@ -33,6 +33,7 @@ export default defineConfig(({ mode }) =>
         publicDir: 'public',
         plugins: [react(), python()],
         define: { PYTHON_FILES: JSON.stringify(`/python/${version}`) },
-        build: { outDir: '../dist', emptyOutDir: true },
+        // Small files are not put inside the CSS, because the site's security policy blocks fonts there.
+        build: { outDir: '../dist', emptyOutDir: true, assetsInlineLimit: 0 },
       },
 );
