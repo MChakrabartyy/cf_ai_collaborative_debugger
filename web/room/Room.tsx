@@ -30,6 +30,8 @@ export default function Room({ id, link: key }: { id: string; link: string }) {
   const [busy, setBusy] = useState<'' | 'run' | 'python'>('');
   const [sharing, setSharing] = useState(false);
   const [asking, setAsking] = useState(false);
+  /** Kept here because the notes panel comes and goes. */
+  const [draft, setDraft] = useState('');
   const [asRun, setAsRun] = useState(false);
   const [source, setSource] = useState('');
   const steps = useSteps(run);
@@ -301,6 +303,8 @@ export default function Room({ id, link: key }: { id: string; link: string }) {
             {notes.length === 0 && !steps?.findings.length && <p className="ide-none">{run ? 'Nobody has left a note on this run.' : 'Notes on a run show up here.'}</p>}
             {canEdit && (
               <NoteForm
+                text={draft}
+                onText={setDraft}
                 label={run && total > 0 ? `Note on step ${at + 1}` : 'Note for the room'}
                 {...(total > 0 ? { onAsk: () => setAsking(true) } : {})}
                 onAdd={(text) => call<Note>('/notes', { body: { by: name, text, runId: run && total > 0 ? run.id : null, step: total > 0 ? at : null } }).then(put.note)}
@@ -380,11 +384,10 @@ function Title({ title, canEdit, onSave }: { title: string; canEdit: boolean; on
   );
 }
 
-function NoteForm({ label, onAsk, onAdd, onError }: { label: string; onAsk?: () => void; onAdd: (text: string) => Promise<void>; onError: (e: Error) => void }) {
-  const [text, setText] = useState('');
+function NoteForm({ text, onText, label, onAsk, onAdd, onError }: { text: string; onText: (text: string) => void; label: string; onAsk?: () => void; onAdd: (text: string) => Promise<void>; onError: (e: Error) => void }) {
   return (
-    <form className="note-form" onSubmit={(e) => { e.preventDefault(); if (text.trim()) onAdd(text).then(() => setText(''), onError); }}>
-      <label>{label}<textarea rows={2} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} /></label>
+    <form className="note-form" onSubmit={(e) => { e.preventDefault(); if (text.trim()) onAdd(text).then(() => onText(''), onError); }}>
+      <label>{label}<textarea rows={2} maxLength={2000} value={text} onChange={(e) => onText(e.target.value)} /></label>
       <div className="actions">
         <button className="button plain small" disabled={!text.trim()}>Add note</button>
         {onAsk && <button type="button" className="button plain small" onClick={onAsk}>Ask Claude</button>}
