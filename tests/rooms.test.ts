@@ -6,13 +6,16 @@ import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { recordJavaScript } from '../recorder/javascript';
 import type { Change, CreatedRoom, LiveEvent, Note, Replay, RoomView, RunSummary } from '../shared/api';
 import { practiceBySlug } from '../shared/practice';
 import type { Run } from '../shared/trace';
 import { LiveRoom } from '../web/live';
 import { startServer } from './server';
+import { WebSocket as Socket } from 'ws';
+import * as sync from 'y-protocols/sync';
+import * as Y from 'yjs';
 
 let server: Awaited<ReturnType<typeof startServer>>;
 let github: Server;
@@ -37,10 +40,13 @@ afterAll(() => {
   github?.close();
 });
 
+// Each test is a visitor of its own, so that together they do not reach the limit for one.
+let visitor = 0;
+beforeEach(() => void visitor++);
 async function api<T>(path: string, { key, method, body, from }: { key?: string; method?: string; body?: unknown; from?: string } = {}) {
   const response = await fetch(server.url + path, {
     method: method ?? (body ? 'POST' : 'GET'),
-    headers: { ...(key ? { Authorization: `Bearer ${key}` } : {}), ...(from ? { 'CF-Connecting-IP': from } : {}), 'Content-Type': 'application/json' },
+    headers: { ...(key ? { Authorization: `Bearer ${key}` } : {}), 'CF-Connecting-IP': from ?? `198.51.100.${visitor}`, 'Content-Type': 'application/json' },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
   const text = await response.text();
@@ -508,6 +514,30 @@ describe('protection', () => {
     expect(refused).toBe(true);
     expect((await api(`/api/rooms/${room.id}/links/edit/reset`, { key: room.ownerKey, method: 'POST', from })).status).toBe(200);
     await client.close();
+  });
+  it('does not keep typing that there is no space for', async () => {
+    const from = '192.0.2.80';
+    const room = (await api<CreatedRoom>('/api/rooms', { body: { source: 'start' }, from: '192.0.2.81' })).data;
+    const folder = join(server.state, 'v3/d1/miniflare-D1DatabaseObject');
+    const [file] = readdirSync(folder).filter((f) => f.endsWith('.sqlite') && f !== 'metadata.sqlite');
+    const db = new DatabaseSync(join(folder, file!));
+    const day = new Date().toISOString().slice(0, 10);
+    db.prepare('INSERT INTO daily VALUES (?, ?, ?)').run(day, `bytes in rooms ${await visitorOf(from)}`, BYTES.rooms.visitor);
+    db.close();
+
+    const url = `${server.url.replace('http', 'ws')}/api/rooms/${room.id}/live?client=7&tab=${'t'.repeat(20)}`;
+    const socket = new Socket(url, ['collabcode', room.editKey], { headers: { 'CF-Connecting-IP': from } });
+    const closed = new Promise<number>((done) => socket.on('close', (code) => done(code)));
+    await new Promise((done) => socket.on('open', done));
+    const doc = new Y.Doc();
+    doc.getText('code').insert(0, 'x'.repeat(200_000));
+    const message = encoding.createEncoder();
+    encoding.writeVarUint(message, 0);
+    sync.writeUpdate(message, Y.encodeStateAsUpdate(doc));
+    socket.send(encoding.toUint8Array(message));
+    await new Promise((r) => setTimeout(r, 2_000)); // Typing is stored once a second.
+    expect(await api(`/api/rooms/${room.id}`, { key: room.watchKey })).toMatchObject({ status: 200, data: { source: 'start' } });
+    expect(await closed).toBe(1009);
   });
   it('counts the space that runs take, and gives it back with the room', async () => {
     const kept = () => {
