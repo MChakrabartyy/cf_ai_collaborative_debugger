@@ -6,7 +6,7 @@ import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { recordJavaScript } from '../recorder/javascript';
 import type { Change, CreatedRoom, LiveEvent, Note, Replay, RoomView, RunSummary } from '../shared/api';
 import { practiceBySlug } from '../shared/practice';
@@ -40,10 +40,13 @@ afterAll(() => {
   github?.close();
 });
 
+// Each test is a visitor of its own, so that together they do not reach the limit for one.
+let visitor = 0;
+beforeEach(() => void visitor++);
 async function api<T>(path: string, { key, method, body, from }: { key?: string; method?: string; body?: unknown; from?: string } = {}) {
   const response = await fetch(server.url + path, {
     method: method ?? (body ? 'POST' : 'GET'),
-    headers: { ...(key ? { Authorization: `Bearer ${key}` } : {}), ...(from ? { 'CF-Connecting-IP': from } : {}), 'Content-Type': 'application/json' },
+    headers: { ...(key ? { Authorization: `Bearer ${key}` } : {}), 'CF-Connecting-IP': from ?? `198.51.100.${visitor}`, 'Content-Type': 'application/json' },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
   const text = await response.text();
@@ -533,7 +536,7 @@ describe('protection', () => {
     sync.writeUpdate(message, Y.encodeStateAsUpdate(doc));
     socket.send(encoding.toUint8Array(message));
     await new Promise((r) => setTimeout(r, 2_000)); // Typing is stored once a second.
-    expect((await api<RoomView>(`/api/rooms/${room.id}`, { key: room.watchKey })).data.source.length).toBe('start'.length);
+    expect(await api(`/api/rooms/${room.id}`, { key: room.watchKey })).toMatchObject({ status: 200, data: { source: 'start' } });
     expect(await closed).toBe(1009);
   });
   it('counts the space that runs take, and gives it back with the room', async () => {
